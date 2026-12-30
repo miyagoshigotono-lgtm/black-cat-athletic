@@ -1,23 +1,31 @@
 import { InputState, lookParams } from './InputState';
 import type { TouchControls } from '../ui/TouchControls';
+import { buzz, settings } from '../core/settings';
 
-/** ジョイスティックを受け付ける範囲（画面幅に対する左側の割合） */
-const JOYSTICK_AREA_RATIO = 0.45;
-/** ジョイスティックの遊び（この割合より小さい傾きは0扱い） */
+/** スティックを受け付ける範囲（画面幅に対する割合） */
+const JOYSTICK_AREA_RATIO = 0.42;
+/** スティックの遊び（この割合より小さい傾きは0扱い） */
 const JOYSTICK_DEAD_ZONE = 0.12;
+/**
+ * 歩きと走りの境目（可動半径に対する割合）。行き来でちらつかないよう幅を持たせる。
+ * 速さは「歩き 1.0」「走り 3.0」の2段だけにする：間の速さがあると、跳べる距離が毎回変わってしまう。
+ */
+const RUN_ABOVE = 0.72;
+const WALK_BELOW = 0.6;
 
 /**
  * スマホ用入力。
- * - 画面左側：触れた位置を中心にした仮想ジョイスティックで移動
- * - 画面右側：スワイプで視点
- * - ボタン：ジャンプ、爪、走る
+ * - 片側：触れた位置を中心にした仮想スティック。浅く倒すと歩き、深く倒すと走り
+ * - 反対側：なぞると視点、2本指でつまむとカメラの距離
+ * - ボタン：跳ぶ・爪。押した指をそのままずらしても視点が動く（跳びながら見回せる）
  * 複数の指を pointerId ごとに役割分担して扱う。
  */
 export class TouchInput {
   private joyPointer: number | null = null;
   private joyOrigin = { x: 0, y: 0 };
-  private lookPointer: number | null = null;
-  private lookLast = { x: 0, y: 0 };
+  private walking = true;
+  /** 視点を動かしている指（2本ならつまむ操作） */
+  private readonly lookPointers = new Map<number, { x: number; y: number }>();
 
   /** 初めてタッチされたときの通知（タッチUIを表示するため） */
   onFirstTouch: () => void = () => {};
@@ -35,27 +43,36 @@ export class TouchInput {
 
     this.bindButton(ui.jumpButton, () => input.pressJump(), () => input.releaseJump());
     this.bindButton(ui.clawButton, () => input.pressClaw(), () => input.releaseClaw());
-    this.bindButton(ui.walkButton, () => { input.walkHeld = true; }, () => { input.walkHeld = false; });
 
     // iOS Safari のピンチ操作による拡大を止める
     document.addEventListener('gesturestart', (e) => e.preventDefault());
   }
 
+  /** 一時停止などで指の行方を見失ったときに、すべて離したことにする */
+  release(): void {
+    this.joyPointer = null;
+    this.lookPointers.clear();
+    this.ui.hideJoystick();
+  }
+
   private onDown(e: PointerEvent): void {
     if (e.pointerType !== 'touch') return;
+    // 設定やメニューの上は、ふつうの画面として操作させる
+    if ((e.target as Element | null)?.closest?.('.panel, .pause-overlay, .clear-overlay')) return;
     this.onFirstTouch();
     e.preventDefault();
 
-    if (e.clientX < window.innerWidth * JOYSTICK_AREA_RATIO) {
+    const x = settings.leftHanded ? window.innerWidth - e.clientX : e.clientX;
+    if (x < window.innerWidth * JOYSTICK_AREA_RATIO) {
       if (this.joyPointer !== null) return;
       this.joyPointer = e.pointerId;
       this.joyOrigin = { x: e.clientX, y: e.clientY };
-      this.ui.showJoystick(e.clientX, e.clientY);
+      this.walking = true;
+      this.ui.placeJoystick(e.clientX, e.clientY);
+      this.ui.moveKnob(0, 0, true);
       this.setMove(0, 0);
-    } else {
-      if (this.lookPointer !== null) return;
-      this.lookPointer = e.pointerId;
-      this.lookLast = { x: e.clientX, y: e.clientY };
+    } else if (this.lookPointers.size < 2) {
+      this.lookPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     }
   }
 
@@ -66,20 +83,33 @@ export class TouchInput {
       let dy = e.clientY - this.joyOrigin.y;
       const len = Math.hypot(dx, dy);
       if (len > r) {
-        dx = (dx / len) * r;
-        dy = (dy / len) * r;
+        // 指が輪の外へ出たら土台を引きずる（切り返しがすぐ効き、親指の置き場所がずれても困らない）
+        const over = (len - r) / len;
+        this.joyOrigin.x += dx * over;
+        this.joyOrigin.y += dy * over;
+        dx -= dx * over;
+        dy -= dy * over;
+        this.ui.placeJoystick(this.joyOrigin.x, this.joyOrigin.y);
       }
-      this.ui.moveKnob(dx, dy);
       // 画面の上方向（dy が負）を「前」にする
       this.setMove(dx / r, -dy / r);
-    } else if (e.pointerId === this.lookPointer) {
-      const dx = e.clientX - this.lookLast.x;
-      const dy = e.clientY - this.lookLast.y;
-      this.lookLast = { x: e.clientX, y: e.clientY };
-      const s = lookParams.touchSensitivity;
-      const inv = lookParams.invertY ? -1 : 1;
-      this.input.addLook(-dx * s, dy * s * inv);
+      this.ui.moveKnob(dx, dy, this.walking);
+      return;
     }
+    const last = this.lookPointers.get(e.pointerId);
+    if (!last) return;
+    const dx = e.clientX - last.x;
+    const dy = e.clientY - last.y;
+    if (this.lookPointers.size === 2) {
+      const other = [...this.lookPointers].find(([id]) => id !== e.pointerId)![1];
+      const before = Math.hypot(last.x - other.x, last.y - other.y);
+      const after = Math.hypot(e.clientX - other.x, e.clientY - other.y);
+      if (before > 1 && after > 1) this.input.addZoom(before / after);
+    } else {
+      this.look(dx, dy);
+    }
+    last.x = e.clientX;
+    last.y = e.clientY;
   }
 
   private onUp(e: PointerEvent): void {
@@ -87,32 +117,45 @@ export class TouchInput {
       this.joyPointer = null;
       this.ui.hideJoystick();
       this.setMove(0, 0);
-    } else if (e.pointerId === this.lookPointer) {
-      this.lookPointer = null;
     }
+    this.lookPointers.delete(e.pointerId);
   }
 
-  /** 遊びを除いて移動入力に反映する */
+  private look(dx: number, dy: number): void {
+    const s = lookParams.touchSensitivity * settings.lookSpeed;
+    this.input.addLook(-dx * s, dy * s * (settings.invertY ? -1 : 1));
+  }
+
+  /** 傾きを、向きと「歩き／走り」の2段に直して入力へ渡す */
   private setMove(x: number, y: number): void {
     const len = Math.hypot(x, y);
     if (len < JOYSTICK_DEAD_ZONE) {
       this.input.moveX = 0;
       this.input.moveY = 0;
+      this.input.walkHeld = false;
+      this.walking = true;
       return;
     }
-    // 遊びの外側を 0〜1 に引き伸ばす
-    const scaled = Math.min(1, (len - JOYSTICK_DEAD_ZONE) / (1 - JOYSTICK_DEAD_ZONE));
-    this.input.moveX = (x / len) * scaled;
-    this.input.moveY = (y / len) * scaled;
+    const walking = this.walking ? len < RUN_ABOVE : len < WALK_BELOW;
+    if (walking !== this.walking) buzz(6);
+    this.walking = walking;
+    this.input.walkHeld = walking;
+    // 遊びのすぐ外だけは、そっと動き出せるように弱める
+    const k = Math.min(1, (len - JOYSTICK_DEAD_ZONE) / 0.16) / len;
+    this.input.moveX = x * k;
+    this.input.moveY = y * k;
   }
 
   private bindButton(button: HTMLButtonElement, press: () => void, release: () => void): void {
+    let last: { x: number; y: number } | null = null;
     button.addEventListener('pointerdown', (e) => {
-      // 下の層（ジョイスティック・視点）に伝えない
+      // 下の層（スティック・視点）に伝えない
       e.stopPropagation();
       e.preventDefault();
       this.onFirstTouch();
       this.ui.setPressed(button, true);
+      last = { x: e.clientX, y: e.clientY };
+      buzz(8);
       press();
       // 指がボタンの外へずれても離すまで押しっぱなし扱いにする（失敗しても押下は有効）
       try {
@@ -121,7 +164,14 @@ export class TouchInput {
         // 取得できない環境では何もしない
       }
     });
+    button.addEventListener('pointermove', (e) => {
+      if (!last) return;
+      this.look(e.clientX - last.x, e.clientY - last.y);
+      last = { x: e.clientX, y: e.clientY };
+    });
     const up = () => {
+      if (!last) return;
+      last = null;
       this.ui.setPressed(button, false);
       release();
     };

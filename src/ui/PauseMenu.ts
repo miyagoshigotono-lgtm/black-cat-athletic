@@ -1,10 +1,12 @@
+import { button, helpBody, openPanel, settingsBody } from './Panel';
+
 /**
  * 一時停止メニュー（SPEC 9.1）。
  *
  * 高い所から落ちて登り直す気が失せたとき、ブラウザを再読み込みするしか手が無いのは不親切なので、
- * ゲーム中からいつでも「最初から」「ステージ選択」に戻れるようにする。
+ * ゲーム中からいつでも「最初から」「もくじ」に戻れるようにする。
  *
- * 画面右上の小さなボタンで開く。PC では Esc でポインターロックが外れた後に押せる。
+ * 画面の隅の小さなボタンで開く。PC では Esc でポインターロックが外れた後に押せる。
  * キーボードからは P でも開閉できる。
  */
 export interface PauseActions {
@@ -12,8 +14,10 @@ export interface PauseActions {
   onResume: () => void;
   /** 同じステージを最初から */
   onRetry: () => void;
-  /** ステージ選択へ戻る */
+  /** もくじへ戻る */
   onSelect: () => void;
+  /** 設定を閉じた（その場で効かせる物を反映する） */
+  onSettings: () => void;
 }
 
 export class PauseMenu {
@@ -22,41 +26,35 @@ export class PauseMenu {
   private open = false;
   private available = true;
 
-  constructor(parent: HTMLElement, private readonly actions: PauseActions) {
-    this.button = document.createElement('button');
-    this.button.type = 'button';
-    this.button.className = 'pause-button';
-    this.button.textContent = '❚❚';
+  constructor(parent: HTMLElement, chapter: string, isTouch: () => boolean, private readonly actions: PauseActions) {
+    this.button = button('', 'pause-button', () => this.setOpen(true));
+    this.button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6v12M15 6v12" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>';
     this.button.setAttribute('aria-label', '一時停止');
-    this.button.addEventListener('pointerdown', (e) => e.stopPropagation());
-    this.button.addEventListener('click', () => this.setOpen(true));
 
     this.overlay = document.createElement('div');
     this.overlay.className = 'pause-overlay';
+    this.overlay.addEventListener('pointerdown', (e) => e.stopPropagation());
     const title = document.createElement('div');
     title.className = 'pause-title';
-    title.textContent = '一時停止';
+    title.textContent = 'ひとやすみ';
+    const sub = document.createElement('div');
+    sub.className = 'pause-sub';
+    sub.textContent = chapter;
     const row = document.createElement('div');
-    row.className = 'clear-buttons';
+    row.className = 'button-row';
     row.append(
-      this.menuButton('続ける', () => { this.setOpen(false); this.actions.onResume(); }, true),
-      this.menuButton('最初から', this.actions.onRetry, false),
-      this.menuButton('ステージ選択', this.actions.onSelect, false),
+      button('つづける', 'paper-button primary', () => { this.setOpen(false); this.actions.onResume(); }),
+      button('最初から', 'paper-button', this.actions.onRetry),
+      button('もくじへ', 'paper-button', this.actions.onSelect),
     );
-    this.overlay.append(title, row);
-
+    const small = document.createElement('div');
+    small.className = 'button-row';
+    small.append(
+      button('設定', 'link-button', () => openPanel('設定', settingsBody(true), () => this.actions.onSettings())),
+      button('遊び方', 'link-button', () => openPanel('遊び方', helpBody(isTouch()))),
+    );
+    this.overlay.append(title, sub, row, small);
     parent.append(this.button, this.overlay);
-  }
-
-  private menuButton(label: string, run: () => void, primary: boolean): HTMLButtonElement {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = primary ? 'clear-retry clear-primary' : 'clear-retry';
-    b.textContent = label;
-    // ポインターロックの取得やタッチ操作に拾われないようにする
-    b.addEventListener('pointerdown', (e) => e.stopPropagation());
-    b.addEventListener('click', run);
-    return b;
   }
 
   get isOpen(): boolean {

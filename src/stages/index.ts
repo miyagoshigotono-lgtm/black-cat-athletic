@@ -13,19 +13,18 @@ const STAGES: Record<string, StageDef> = {
   proto: PROTO_STAGE,
 };
 
-/** ステージ選択画面に並べる物（プレイ順。まだ無いステージは「準備中」） */
+/** 表紙に並べる物（プレイ順）。題や文は story/story.ts */
 export const STAGE_ENTRIES: StageEntry[] = [
-  { id: 'forest', label: '1. 工場の裏の森', note: '板塀の向こうの段ボールへ', stage: FOREST_STAGE },
-  { id: 'factory', label: '2. 工場の事務所', note: '屋根を越えて、机のキーボードへ', stage: FACTORY_STAGE },
-  { id: 'house', label: '3. 家', note: '吹き抜けの梁の上、猫ベッドへ', stage: HOUSE_STAGE },
+  { id: 'forest', stage: FOREST_STAGE },
+  { id: 'factory', stage: FACTORY_STAGE },
+  { id: 'house', stage: HOUSE_STAGE },
 ];
 
 /** プレイ順で次のステージ（無ければ null） */
 export function nextStage(id: string): StageEntry | null {
   const i = STAGE_ENTRIES.findIndex((e) => e.id === id);
   if (i < 0) return null;
-  const next = STAGE_ENTRIES[i + 1];
-  return next?.stage ? next : null;
+  return STAGE_ENTRIES[i + 1] ?? null;
 }
 
 /** URL で直接指定されたステージ（?stage=<id>）。指定が無ければ null（選択画面を出す） */

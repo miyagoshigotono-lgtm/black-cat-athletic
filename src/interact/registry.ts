@@ -9,6 +9,7 @@ import { Dish } from './Dish';
 import { Switch } from './Switch';
 import { Conveyor } from './Conveyor';
 import { Movable } from './Movable';
+import { Carrier } from './Carrier';
 
 /** 対象を作るときに渡す、ステージ側の道具と通知先 */
 export interface InteractableContext {
@@ -36,6 +37,7 @@ const factories: { [K in InteractableDef['kind']]: Factory<K> } = {
   switch: (def, ctx) => new Switch(def, ctx.physics, ctx.scene),
   conveyor: (def, ctx) => new Conveyor(def, ctx.physics, ctx.scene),
   movable: (def, ctx) => new Movable(def, ctx.physics, ctx.scene),
+  carrier: (def, ctx) => new Carrier(def, ctx.physics, ctx.scene),
 };
 
 export function createInteractable(def: InteractableDef, ctx: InteractableContext): Interactable {

@@ -1,11 +1,9 @@
-/** 視点操作の感度（デバッグパネルから調整可） */
+/** 視点操作の感度。遊ぶ人が変える倍率と上下反転は core/settings.ts */
 export const lookParams = {
   /** マウス：1ピクセルあたりの回転量 [rad] */
   mouseSensitivity: 0.0025,
   /** タッチ：1ピクセルあたりの回転量 [rad] */
   touchSensitivity: 0.006,
-  /** 上下反転 */
-  invertY: false,
 };
 
 /**
@@ -21,6 +19,9 @@ export class InputState {
   /** このフレームで溜まった視点回転量（ラジアン）。カメラが読んだら消す */
   lookYaw = 0;
   lookPitch = 0;
+
+  /** このフレームで溜まったカメラの距離の倍率（1 で変化なし） */
+  private zoom = 1;
 
   /** ジャンプを押している */
   jumpHeld = false;
@@ -62,7 +63,18 @@ export class InputState {
     this.lookPitch += pitch;
   }
 
+  /** カメラの距離を変える（1 より大きいと離れる） */
+  addZoom(factor: number): void {
+    this.zoom *= factor;
+  }
+
   // --- 利用側から呼ぶ ---
+
+  consumeZoom(): number {
+    const v = this.zoom;
+    this.zoom = 1;
+    return v;
+  }
 
   /** ジャンプの押下を1回分取り出す */
   consumeJump(): boolean {
@@ -84,6 +96,7 @@ export class InputState {
     this.moveY = 0;
     this.lookYaw = 0;
     this.lookPitch = 0;
+    this.zoom = 1;
     this.jumpHeld = false;
     this.clawHeld = false;
     this.walkHeld = false;

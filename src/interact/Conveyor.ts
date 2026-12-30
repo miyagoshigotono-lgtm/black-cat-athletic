@@ -1,6 +1,8 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
-import type { Interactable, ClawHit } from './Interactable';
+import { boxGeometry } from '../stages/buildStage';
+import { surface } from '../render/surfaces';
+import type { Interactable, ClawHit, Powered } from './Interactable';
 import type { CatController } from '../player/CatController';
 import type { Physics } from '../core/Physics';
 import { conveyorBeam, type ConveyorDef } from '../stages/stageTypes';
@@ -18,7 +20,7 @@ const COLOR_ON = 0xc7a44a;
  * 止まっているときはただの坂。急なコンベアは、動かさないと登れない。
  * 爪を当てても動かない（動かすのはスイッチ）。爪には他の物と同じく爪痕だけを返す。
  */
-export class Conveyor implements Interactable {
+export class Conveyor implements Interactable, Powered {
   readonly kind = 'conveyor';
   readonly mode = 'instant' as const;
   readonly name: string;
@@ -26,7 +28,7 @@ export class Conveyor implements Interactable {
 
   private running: boolean;
   private readonly world: RAPIER.World;
-  private readonly material: THREE.MeshLambertMaterial;
+  private readonly material: THREE.MeshStandardMaterial;
   /** 運ぶ速度（向き × 速さ） */
   private readonly carry = new THREE.Vector3();
   private readonly tmp = new THREE.Vector3();
@@ -54,8 +56,9 @@ export class Conveyor implements Interactable {
       body,
     )];
 
-    this.material = new THREE.MeshLambertMaterial({ color: this.running ? COLOR_ON : COLOR_OFF });
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(f.half[0] * 2, f.half[1] * 2, f.half[2] * 2), this.material);
+    this.material = surface('metal').clone();
+    this.material.color.setHex(this.running ? COLOR_ON : COLOR_OFF);
+    const mesh = new THREE.Mesh(boxGeometry(f.half[0] * 2, f.half[1] * 2, f.half[2] * 2, 'metal', def.name), this.material);
     mesh.position.set(f.center[0], f.center[1], f.center[2]);
     mesh.quaternion.copy(q);
     scene.add(mesh);

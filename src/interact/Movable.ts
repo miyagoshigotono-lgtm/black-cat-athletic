@@ -1,9 +1,13 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
+import { boxGeometry } from '../stages/buildStage';
+import { surface } from '../render/surfaces';
 import type { Interactable, ClawHit } from './Interactable';
 import type { CatController } from '../player/CatController';
 import type { Physics } from '../core/Physics';
 import type { MovableDef } from '../stages/stageTypes';
+import { Atlas, faceOf } from '../render/pen';
+import { fusuma, tansu } from '../render/details';
 
 /** 押されたときに動く速さ [m/s] */
 const SLIDE_SPEED = 1.2;
@@ -48,10 +52,32 @@ export class Movable implements Interactable {
       this.body,
     )];
 
+    // ふすまは紙。引き出しは箪笥と同じ木、工場の台車は鉄
+    const paper = def.name.startsWith('ふすま');
+    const kind = paper ? 'paper' : def.insideOf ? 'plank' : 'metal';
     this.mesh = new THREE.Mesh(
-      new THREE.BoxGeometry(def.w, def.h, def.d),
-      new THREE.MeshLambertMaterial({ color: 0x9aa3ab }),
+      boxGeometry(def.w, def.h, def.d, paper || def.insideOf ? 'wood' : 'metal', def.name, kind),
+      surface(kind, paper ? 0xf0e8d4 : def.insideOf ? 0x8f5a38 : 0xc9b06a),
     );
+    const print = new Atlas(1024, 280);
+    const own = { x: 0, z: 0, w: def.w, d: def.d, top: def.h / 2, h: def.h };
+    for (const side of ['n', 's', 'e', 'w'] as const) {
+      print.put(`面${side === 'n' || side === 's'}`, faceOf(own, side), (p) => {
+        if (paper) { if (p.w > 0.3) fusuma(p, ''); return; }
+        if (def.insideOf) { tansu(1)(p, ''); return; }
+        p.panel(0.05, 0.05, p.w - 0.1, p.h - 0.4, 0.014);
+        p.bolts(0.12, 0.12, p.w - 0.24, p.h - 0.54);
+        p.cat(p.w / 2, p.h * 0.36, 0.14, 'rgba(38,32,26,0.8)');
+        p.text('移動台', p.w / 2, p.h * 0.53, 0.14, 'rgba(38,32,26,0.8)');
+        p.hazard(0, p.h - 0.3, p.w, 0.14);
+        p.rect(0, p.h - 0.12, p.w, 0.12, 'rgba(14,12,10,0.8)');
+        for (const x of [0.16, p.w - 0.16]) { p.dot(x, p.h - 0.07, 0.068, '#1c1b1a'); p.dot(x, p.h - 0.07, 0.03, '#8b8d8c'); }
+        p.wear(0, 0, p.w, p.h, 110, 'dark');
+        p.grime(0.4);
+      });
+    }
+    const printed = print.mesh();
+    if (printed) this.mesh.add(printed);
     this.mesh.position.copy(this.home);
     scene.add(this.mesh);
   }

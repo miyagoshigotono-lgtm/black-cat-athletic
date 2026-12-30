@@ -1,4 +1,5 @@
 import { InputState, lookParams } from './InputState';
+import { settings } from '../core/settings';
 
 /**
  * PC 用入力：WASD 移動・Space ジャンプ・Shift 歩く・左クリック/E 爪、マウス視点（ポインターロック）。
@@ -36,6 +37,10 @@ export class KeyboardMouseInput {
       } else if (p.button === 0) {
         this.input.pressClaw();
       }
+    });
+    this.listen(canvas, 'wheel', (e) => {
+      e.preventDefault();
+      this.input.addZoom(Math.exp((e as WheelEvent).deltaY * 0.001));
     });
     this.listen(window, 'pointerup', (e) => {
       const p = e as PointerEvent;
@@ -108,8 +113,8 @@ export class KeyboardMouseInput {
 
   private onMouseMove(e: MouseEvent): void {
     if (!this.isLocked) return;
-    const s = lookParams.mouseSensitivity;
-    const inv = lookParams.invertY ? -1 : 1;
+    const s = lookParams.mouseSensitivity * settings.lookSpeed;
+    const inv = settings.invertY ? -1 : 1;
     // 右へ動かす → 右を向く（yaw 減少）、上へ動かす → 上を見る（pitch 減少＝カメラが下がる）
     this.input.addLook(-e.movementX * s, e.movementY * s * inv);
   }

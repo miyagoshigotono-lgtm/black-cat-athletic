@@ -1,5 +1,7 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
+import { boxGeometry } from '../stages/buildStage';
+import { surface } from '../render/surfaces';
 import type { Interactable, ClawHit } from './Interactable';
 import type { CatController } from '../player/CatController';
 import type { DoorDef } from '../stages/stageTypes';
@@ -68,13 +70,13 @@ export class Door implements Interactable {
 
     // 見た目：板＋取っ手
     const panel = new THREE.Mesh(
-      new THREE.BoxGeometry(def.width, def.height, def.thickness),
-      new THREE.MeshLambertMaterial({ color: 0x9c6b43 }),
+      boxGeometry(def.width, def.height, def.thickness, 'boards', def.name),
+      surface('boards', 0xd9b48c),
     );
     panel.position.set(halfW, def.bottomGap + halfH, 0);
     const knob = new THREE.Mesh(
-      new THREE.BoxGeometry(0.04, 0.04, def.thickness + 0.06),
-      new THREE.MeshLambertMaterial({ color: 0xd8c27a }),
+      new THREE.CapsuleGeometry(0.018, def.thickness + 0.05, 6, 12).rotateX(Math.PI / 2),
+      new THREE.MeshStandardMaterial({ color: 0xb59650, metalness: 0.9, roughness: 0.3 }),
     );
     knob.position.set(def.width - 0.08, def.bottomGap + 0.9, 0);
     this.pivot.add(panel, knob);
@@ -97,6 +99,13 @@ export class Door implements Interactable {
       this.targetAngle = 0;
     }
     return false;
+  }
+
+  /** 閉じた状態に戻す（開発時のルート自動テスト用） */
+  reset(): void {
+    this.angle = this.targetAngle = 0;
+    this.body.setRotation(this.yawQuat(0), true);
+    this.pivot.rotation.y = this.def.baseYaw;
   }
 
   fixedUpdate(dt: number): void {

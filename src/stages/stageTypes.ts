@@ -207,7 +207,7 @@ export interface SwitchDef {
   w: number;
   d: number;
   height: number;
-  /** つながっている物（コンベアなど）の名前 */
+  /** つながっている物（コンベア・クレーンなど）の名前 */
   targets: string[];
   /** 最初から動いているか（既定：止まっている） */
   on?: boolean;
@@ -250,7 +250,37 @@ export interface MovableDef {
   insideOf?: string;
 }
 
-export type InteractableDef = ClimbableDef | DoorDef | GoalDef | DishDef | SwitchDef | ConveyorDef | MovableDef;
+/**
+ * 天井クレーンの荷。**猫を乗せたまま**、決まった2点の間を水平に行き来する（可逆）。
+ * 荷の角から下がった押しボタン（pendant）か、つながった壁のスイッチに爪を当てるたびに、反対側へ動く。
+ */
+export interface CarrierDef {
+  kind: 'carrier';
+  name: string;
+  /** 荷の中心と外寸（元の位置） */
+  x: number;
+  z: number;
+  w: number;
+  d: number;
+  top: number;
+  h: number;
+  /** 反対側までの移動量 */
+  moveX: number;
+  moveZ: number;
+  speed: number;
+  /** 桁の高さと、桁が渡っている X の範囲（見た目） */
+  rail: { y: number; from: number; to: number };
+  /** 押しボタンの位置（荷の中心から）と大きさ。荷の上面から立ち上がる */
+  pendant: { x: number; z: number; w: number; d: number; h: number };
+}
+
+/** 押しボタンの当たり判定の箱（荷が元の位置にあるとき） */
+export function pendantBox(c: CarrierDef): BoxDef {
+  const p = c.pendant;
+  return { name: `${c.name}の押しボタン`, x: c.x + p.x, z: c.z + p.z, w: p.w, d: p.d, top: c.top + p.h, h: p.h, color: 'metal' };
+}
+
+export type InteractableDef = ClimbableDef | DoorDef | GoalDef | DishDef | SwitchDef | ConveyorDef | MovableDef | CarrierDef;
 
 /** コンベアの形（検算と組み立てでは、傾いた板と同じ扱いにする） */
 export function conveyorBeam(c: ConveyorDef): BeamDef {

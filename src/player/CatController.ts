@@ -31,6 +31,8 @@ export class CatController {
    * 毎ステップ、対象側が足し込み、移動に反映したら 0 に戻す。
    */
   readonly carry = new THREE.Vector3();
+  /** 平らな動く床（クレーンの荷）の上にいるか。停まっていても毎ステップ対象側が立て、移動に使ったら倒す */
+  riding = false;
   /** 接地しているか（直近の物理ステップの結果） */
   grounded = false;
   /** 猫の向き（Y軸回りの角度。0 で -Z を向く） */
@@ -202,6 +204,8 @@ export class CatController {
     // --- 衝突を考慮した移動 ---
     // 動く床（コンベア）に乗っている間は、急なベルトでも足が掛かる（滑り落ちない）
     const carried = this.carry.lengthSq() > 1e-6;
+    const riding = this.riding;
+    this.riding = false;
     this.controller.setMaxSlopeClimbAngle(THREE.MathUtils.degToRad(
       carried ? CARRIED_SLOPE_DEG : CAT_SHAPE.maxSlopeClimbDeg,
     ));
@@ -224,6 +228,8 @@ export class CatController {
       if (stepped) {
         moved = stepped;
         this.grounded = true;
+      } else if (riding) {
+        moved = this.keepRiding(desired, moved);
       }
     }
 
@@ -276,6 +282,24 @@ export class CatController {
       }
     }
     this.body.setNextKinematicRotation(this.poseQuat(this.facing, 0));
+  }
+
+  /**
+   * 平らな動く床（クレーンの荷）の上での取りこぼしを補う（運ばれている間も、荷の上を歩く間も）。
+   * Rapier のコントローラーは、動いている床の上で時々「1歩まるごと進まない」を返す（実測で 8% ほど）。
+   * そのままだと床だけが先へ行き、猫が荷の端から落ちる。
+   * 2cm 浮かせた高さで行く先が空いていれば、予定どおり進んだことにする。
+   */
+  private keepRiding(desired: RAPIER.Vector, moved: RAPIER.Vector): RAPIER.Vector {
+    const want = Math.hypot(desired.x, desired.z);
+    if (want < 1e-5 || Math.hypot(moved.x, moved.z) >= want * 0.5) return moved;
+    const pos = this.body.translation();
+    const hit = this.world.castShape(
+      { x: pos.x, y: pos.y + 0.02, z: pos.z }, yawQuat(this.facing, this.castRot),
+      { x: desired.x / want, y: 0, z: desired.z / want }, this.bodyShape, 0, want + CAT_SHAPE.offset,
+      true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, this.collider,
+    );
+    return hit ? moved : { x: desired.x, y: Math.max(0, moved.y), z: desired.z };
   }
 
   /**

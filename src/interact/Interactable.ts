@@ -55,3 +55,13 @@ export interface ClawHit {
   /** 当たった面の外向きの法線（ワールド座標、単位ベクトル） */
   normal: THREE.Vector3;
 }
+
+/** スイッチで動かせる物（コンベア・天井クレーン）。toggle のたびに2つの状態を行き来する */
+export interface Powered {
+  readonly isRunning: boolean;
+  toggle(): boolean;
+}
+
+export function isPowered(o: object): o is Powered {
+  return 'isRunning' in o && 'toggle' in o;
+}

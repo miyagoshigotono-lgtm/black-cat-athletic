@@ -30,13 +30,13 @@ export class Dish implements Interactable {
     this.mesh = new THREE.Group();
     const dish = new THREE.Mesh(
       new THREE.CylinderGeometry(def.radius, def.radius * 0.8, def.height, 20),
-      new THREE.MeshLambertMaterial({ color: 0xd9dde2 }),
+      new THREE.MeshStandardMaterial({ color: 0xd9dde2, roughness: 0.22 }),
     );
     dish.position.y = def.height / 2;
     // 中のご飯（見た目だけ）
     const food = new THREE.Mesh(
       new THREE.CylinderGeometry(def.radius * 0.75, def.radius * 0.75, 0.01, 16),
-      new THREE.MeshLambertMaterial({ color: 0x8a5a3a }),
+      new THREE.MeshStandardMaterial({ color: 0x8a5a3a, roughness: 0.9 }),
     );
     food.position.y = def.height + 0.002;
     this.mesh.add(dish, food);

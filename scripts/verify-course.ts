@@ -23,8 +23,10 @@ import { PROTO_STAGE } from '../src/greybox/protoStage.ts';
 import { FOREST_STAGE } from '../src/stages/forest/forestData.ts';
 import { FACTORY_STAGE } from '../src/stages/factory/factoryData.ts';
 import { HOUSE_STAGE } from '../src/stages/house/houseData.ts';
-import { goalParts, conveyorBeam, type BoxDef, type DoorDef, type StageDef, type SolidDef, type InteractableDef, type ClumpDef, type CylinderDef } from '../src/stages/stageTypes.ts';
-import { solidAabb, pointInSolid, beamFrame, beamCorners, beamOverlapsBox, clumpTopRadius, clumpSideSlopeDeg, type Vec3 } from '../src/stages/geometry.ts';
+import { goalParts, conveyorBeam, pendantBox, type BoxDef, type DoorDef, type StageDef, type SolidDef, type InteractableDef } from '../src/stages/stageTypes.ts';
+import * as THREE from 'three';
+import { INTRO_TENSION, introPoints } from '../src/camera/introPoints.ts';
+import { solidAabb, pointInSolid, beamFrame, beamOverlapsBox, clumpTopRadius, type Vec3 } from '../src/stages/geometry.ts';
 
 /** 歩ける枝の傾きの上限 [度]（CatParams の滑り始める角度 30°） */
 const MAX_WALK_SLOPE = 30;
@@ -84,8 +86,13 @@ function restsOnBox(stage: StageDef, x: number, z: number, y: number): boolean {
   });
 }
 
+/** 何度も呼ばれるので、ステージごとに1回だけ組み立てる */
+const boxCache = new WeakMap<StageDef, BoxDef[]>();
 function allBoxes(stage: StageDef): BoxDef[] {
+  const known = boxCache.get(stage);
+  if (known) return known;
   const list: BoxDef[] = [...stage.boxes];
+  boxCache.set(stage, list);
   for (const d of stage.interactables) {
     if (d.kind === 'climbable' && !d.sensor) {
       list.push({
@@ -97,6 +104,8 @@ function allBoxes(stage: StageDef): BoxDef[] {
     if (d.kind === 'dish') list.push({ name: d.name, x: d.x, z: d.z, w: d.radius * 2, d: d.radius * 2, top: (d.baseY ?? 0) + d.height, h: d.height, color: 'metal' });
     if (d.kind === 'switch') list.push({ name: d.name, x: d.x, z: d.z, w: d.w, d: d.d, top: d.y + d.height / 2, h: d.height, color: 'metal', attachedTo: [] });
     if (d.kind === 'movable') list.push({ name: d.name, x: d.x, z: d.z, w: d.w, d: d.d, top: d.top, h: d.h, color: 'metal' });
+    // クレーンの荷：天井から吊られているので、支えは要らない。通り道は checkCarriers で調べる
+    if (d.kind === 'carrier') list.push({ name: d.name, x: d.x, z: d.z, w: d.w, d: d.d, top: d.top, h: d.h, color: 'crate', attachedTo: [] }, pendantBox(d));
   }
   return list;
 }
@@ -107,6 +116,45 @@ function allSolids(stage: StageDef): SolidDef[] {
     .filter((d): d is Extract<InteractableDef, { kind: 'conveyor' }> => d.kind === 'conveyor')
     .map(conveyorBeam);
   return [...(stage.solids ?? []), ...extra];
+}
+
+/**
+ * 導入演出のカメラが、箱や自然物の中を通り抜けないか。
+ * ゲームと同じ曲線を細かくたどり、どの物からも INTRO_CLEAR 以上離れていることを確かめる。
+ * 最後の点（プレイ用カメラ）は、スマホとパソコンの両方の距離で調べる。
+ */
+const INTRO_CLEAR = 0.07;
+function checkIntro(stage: StageDef, boxes: BoxDef[], errors: string[], infos: string[]): void {
+  const goal = stage.interactables.find((d) => d.kind === 'goal');
+  if (!goal || goal.kind !== 'goal' || !stage.introPath) return;
+  const s = stage.start;
+  let nearest = Infinity;
+  let near = '';
+  const hits = new Set<string>();
+  for (const dist of [1.45, 1.8]) {
+    const pitch = 0.35;
+    const pts = introPoints([goal.x, (goal.baseY ?? 0) + goal.height, goal.z], stage.introPath).map((p) => new THREE.Vector3(...p));
+    pts.push(new THREE.Vector3(
+      s.x + Math.sin(s.facing) * Math.cos(pitch) * dist, s.y + 0.22 + Math.sin(pitch) * dist, s.z + Math.cos(s.facing) * Math.cos(pitch) * dist,
+    ));
+    const curve = new THREE.CatmullRomCurve3(pts, false, 'catmullrom', INTRO_TENSION);
+    for (let i = 0; i <= 4000; i++) {
+      const p = curve.getPoint(i / 4000);
+      const at = `(${[p.x, p.y, p.z].map((v) => v.toFixed(2)).join(', ')})`;
+      for (const b of boxes) {
+        const a = aabb(b);
+        const d = Math.hypot(
+          Math.max(a.minX - p.x, 0, p.x - a.maxX), Math.max(a.minY - p.y, 0, p.y - a.maxY), Math.max(a.minZ - p.z, 0, p.z - a.maxZ),
+        );
+        if (d < nearest) { nearest = d; near = b.name; }
+        if (d < INTRO_CLEAR && !hits.has(b.name)) { hits.add(b.name); errors.push(`導入演出のカメラが ${b.name} に当たる ${at}`); }
+      }
+      for (const o of allSolids(stage)) {
+        if (pointInSolid([p.x, p.y, p.z], o, INTRO_CLEAR) && !hits.has(o.name)) { hits.add(o.name); errors.push(`導入演出のカメラが ${o.name} に当たる ${at}`); }
+      }
+    }
+  }
+  infos.push(`導入演出のカメラ：いちばん近い物まで ${nearest.toFixed(2)}（${near}）`);
 }
 
 function verifyStage(stage: StageDef, extra: (ctx: Ctx) => void): boolean {
@@ -121,6 +169,8 @@ function verifyStage(stage: StageDef, extra: (ctx: Ctx) => void): boolean {
   const ground = boxes.find((b) => b.isGround);
   if (!ground) throw new Error(`${stage.name}: 地面が無い`);
   const g = aabb(ground);
+
+  checkIntro(stage, boxes, errors, infos);
 
   // 1〜2. 潜り込み・支持
   for (const b of boxes) {
@@ -228,6 +278,7 @@ function verifyStage(stage: StageDef, extra: (ctx: Ctx) => void): boolean {
   }
 
   checkSolids(stage, boxes, errors, infos);
+  checkCarriers(stage, boxes, errors, infos);
 
   extra({ stage, boxes, byName, errors, infos });
 
@@ -239,6 +290,21 @@ function verifyStage(stage: StageDef, extra: (ctx: Ctx) => void): boolean {
   }
   console.log('  ✓ 潜り込み・浮き・めり込み・はみ出しなし');
   return true;
+}
+
+/** クレーンの荷：猫を乗せて端から端まで動くあいだ、荷と猫の通り道に何も無いこと */
+function checkCarriers(stage: StageDef, boxes: BoxDef[], errors: string[], infos: string[]): void {
+  for (const d of stage.interactables) {
+    if (d.kind !== 'carrier') continue;
+    const m = 0.05;
+    const minX = d.x - d.w / 2 + Math.min(0, d.moveX) - m, maxX = d.x + d.w / 2 + Math.max(0, d.moveX) + m;
+    const minZ = d.z - d.d / 2 + Math.min(0, d.moveZ) - m, maxZ = d.z + d.d / 2 + Math.max(0, d.moveZ) + m;
+    const minY = d.top - d.h - m, maxY = d.top + JUMP_HEIGHT + CAT_HEIGHT;
+    const hits = (a: Aabb): boolean => overlap(a.minX, a.maxX, minX, maxX) > EPS && overlap(a.minY, a.maxY, minY, maxY) > EPS && overlap(a.minZ, a.maxZ, minZ, maxZ) > EPS;
+    for (const b of boxes) if (!b.name.startsWith(d.name) && hits(aabb(b))) errors.push(`${d.name}の通り道に ${b.name} がある`);
+    for (const s of allSolids(stage)) if (hits(solidAabb(s))) errors.push(`${d.name}の通り道に ${s.name} がある`);
+    infos.push(`${d.name}：${fmt(Math.hypot(d.moveX, d.moveZ))} m を ${d.speed} m/s で行き来する。通り道（${fmt(minY)}〜${fmt(maxY)}）に何も無い`);
+  }
 }
 
 /** 自然物（幹・傾いた枝・丸い塊）の共通チェック */
@@ -332,6 +398,30 @@ function checkSolids(stage: StageDef, boxes: BoxDef[], errors: string[], infos: 
       if (hit) errors.push(`${s.name} が ${b.name} にめり込んでいる`);
     }
   }
+  // --- 梁の途中が柱で塞がれていないか ---
+  // 到達の調べは梁を「端から端まで歩ける」とみなすので、途中に立つ柱はここで見つける。
+  // （工場のダクト（東）が柱に貫かれて通れないのに、検算もテストも通っていたことがある）
+  for (const s of solids) {
+    if (s.kind !== 'beam' || s.steep) continue;
+    const dx = s.p2[0] - s.p1[0];
+    const dz = s.p2[2] - s.p1[2];
+    const len = Math.hypot(dx, dz);
+    if (len < EPS) continue;
+    for (const c of solids) {
+      if (c.kind !== 'cylinder') continue;
+      const along = ((c.x - s.p1[0]) * dx + (c.z - s.p1[2]) * dz) / len;
+      // 端に立つ柱（枝の付け根の幹など）は、梁を分断しないので数えない
+      if (along - c.r < CAT_LENGTH || along + c.r > len - CAT_LENGTH) continue;
+      const topY = s.p1[1] + ((s.p2[1] - s.p1[1]) * along) / len;
+      if (c.top < topY + AUTOSTEP || c.bottom > topY + CAT_HEIGHT) continue;
+      const side = Math.abs((c.x - s.p1[0]) * dz - (c.z - s.p1[2]) * dx) / len;
+      // 柱の脇に残る幅。猫の体の中心が梁の上に載ったまま、体の半分が柱に触れずに通れるか
+      const room = s.width / 2 + side - c.r;
+      if (side - c.r < s.width / 2 && room < CAT_WIDTH / 2 + 0.05) {
+        errors.push(`${s.name} の途中が ${c.name} で塞がれている（脇に残る幅 ${fmt(room)}）`);
+      }
+    }
+  }
   infos.push(`自然物 ${solids.length} 個：浮き・はみ出し・塀などへのめり込みなし、枝の傾きは ${MAX_WALK_SLOPE}° 以下`);
 }
 
@@ -386,6 +476,8 @@ interface ReachSetup {
   skipBox: (b: BoxDef) => boolean;
   /** 地面の点の間隔 [m] */
   groundStep?: number;
+  /** 使えないことにする足場（道が2本以上あるかを確かめるとき） */
+  ban?: RegExp;
 }
 
 /** ステージの「立てる面」を集める */
@@ -443,7 +535,7 @@ function collectSurfaces(stage: StageDef, setup: ReachSetup): Surface[] {
       out.push({ name: s.name, points: pts });
     }
   }
-  return out;
+  return setup.ban ? out.filter((o) => !setup.ban!.test(o.name)) : out;
 }
 
 /** a から b へ移れるか（歩いて渡る／跳ぶ／落ちる）。塀などに遮られる線は通さない */
@@ -493,7 +585,8 @@ function arcBlocked(stage: StageDef, a: Vec3, b: Vec3, mode: 'jump' | 'walk' | '
    */
   if (mode === 'fall' && tLand + 1e-9 < tEnd) return true;
   const tMax = Math.max(tEnd, Math.min(tLand, tEnd + 2));
-  const steps = Math.max(8, Math.ceil((dist + Math.abs(b[1] - a[1])) / 0.04));
+  // 短い距離を高く跳ぶとき、薄い物（ふすまなど）を飛び越して見落とさないよう、時間でも刻む
+  const steps = Math.max(8, Math.ceil((dist + Math.abs(b[1] - a[1])) / 0.04), Math.ceil(tMax / 0.008));
   // 通り道の近くの箱だけを見る（毎回すべての箱を調べると遅い）
   const near = allBoxes(stage).filter((box) => {
     if (box.isGround) return false;
@@ -525,14 +618,21 @@ function arcBlocked(stage: StageDef, a: Vec3, b: Vec3, mode: 'jump' | 'walk' | '
  * 地面（手前）から順にたどり、何回の移動で各足場へ行けるかを調べる。
  * extraEdges：ツタのように、跳ぶ以外の方法でつながる所（[登り口, 登り切り先]）。
  */
+const moveCache = new WeakMap<StageDef, Map<string, boolean>>();
 function reachability(stage: StageDef, setup: ReachSetup, startName: string, extraEdges: Array<[string, string]>): Map<string, string[]> {
   const surfaces = collectSurfaces(stage, setup);
   const index = new Map(surfaces.map((s, i) => [s.name, i]));
   const edges: number[][] = surfaces.map(() => []);
+  // 足場どうしのつながりは、使えない足場を変えて何度も調べても同じなので、控えておく
+  let known = moveCache.get(stage);
+  if (!known) moveCache.set(stage, known = new Map());
   for (let i = 0; i < surfaces.length; i++) {
     for (let j = 0; j < surfaces.length; j++) {
       if (i === j) continue;
-      if (canMove(stage, surfaces[i], surfaces[j]).ok) edges[i].push(j);
+      const key = `${surfaces[i].name}>${surfaces[j].name}`;
+      let ok = known.get(key);
+      if (ok === undefined) known.set(key, ok = canMove(stage, surfaces[i], surfaces[j]).ok);
+      if (ok) edges[i].push(j);
     }
   }
   for (const [from, to] of extraEdges) {
@@ -652,278 +752,211 @@ function jumpReach(rise: number): number {
 }
 
 
-function forestChecks({ stage, byName, errors, infos }: Ctx): void {
-  const solids = stage.solids ?? [];
-  const get = <K extends SolidDef['kind']>(name: string, kind: K): Extract<SolidDef, { kind: K }> => {
-    const s = solids.find((o) => o.name === name);
-    if (!s || s.kind !== kind) throw new Error(`${name}（${kind}）が見つからない`);
-    return s as Extract<SolidDef, { kind: K }>;
-  };
+/** 到達の調べの結果を、決めごとと照らし合わせる（ステージ共通） */
+interface Expect {
+  /** ここからここへ、これより少ない手数で行けたら近道 */
+  goal: string; atLeast: number;
+  /** 途中の要所。必ずどれかを通ること（組ごとに） */
+  through?: string[][];
+  /** 行けないと困る所 */
+  reach: string[];
+}
+function expectRoute(ctx: Ctx, route: Map<string, string[]>, e: Expect): void {
+  const { errors, infos } = ctx;
+  infos.push('到達できるまでの移動回数：' + e.reach.map((k) => `${k} ${moves(route, k) ?? '×'}`).join('、'));
+  for (const k of e.reach) if (!route.has(k)) errors.push(`${k} へ行けない`);
+  const path = route.get(e.goal);
+  if (!path) { errors.push(`ゴール（${e.goal}）へ行けない`); return; }
+  infos.push(`ゴールまで最短 ${path.length - 1} 回の移動：${path.join(' → ')}`);
+  if (path.length - 1 < e.atLeast) errors.push(`ゴールへ ${path.length - 1} 回で行けてしまう（近道がある。${e.atLeast} 回以上にする）`);
+  infos.push(`立てる場所のうち ${route.size} か所へ到達できる（行き止まりを含む）`);
+}
+
+/** 指定した足場を使えないことにして、それでも goal へ行けるか（道が2本以上あることの確かめ） */
+function without(stage: StageDef, setup: ReachSetup, start: string, edges: Array<[string, string]>, banned: RegExp, goal: string): string[] | undefined {
+  const r = reachability(stage, { ...setup, ban: banned }, start, edges.filter(([a, b]) => !banned.test(a) && !banned.test(b)));
+  if (!r.has(goal) && process.env.TRACE) console.log(`（${start} から行ける所：${[...r.keys()].join('、')}）`);
+  return r.get(goal);
+}
+
+function forestChecks(ctx: Ctx): void {
+  const { stage, byName, errors, infos } = ctx;
   const fence = byName('板塀');
-  const plateau = byName('台地');
-
-  // --- ツタ（最初の爪の対象。スタートの正面に必ず見える）---
-  const vine = stage.interactables.find((d) => d.kind === 'climbable' && d.name === 'ツタ');
-  const t1 = get('①の木・幹', 'cylinder');
-  if (vine && vine.kind === 'climbable') {
-    const nose = stage.start.z - CAT_LENGTH / 2;
-    const face = vine.z + vine.d / 2;
-    infos.push(`ツタ：スタートの鼻先から ${fmt(nose - face)} m（正面）、上端 ${vine.top} = ①の股`);
-    if (Math.abs(vine.top - t1.top) > EPS) errors.push('ツタの上端が①の股と一致しない');
-    if (!(nose - face > 1.0 && nose - face < 3.0)) errors.push('ツタがスタートから遠すぎる／近すぎる');
-  }
-
-  // --- 塀の上の葉（ルートA の越え方）---
-  const leaf = get('塀の上の葉', 'clump');
-  const leafTop = leaf.y + leaf.ry;
-  const leafFlat = clumpTopRadius(leaf);
-  infos.push(`塀の上の葉：上面 ${fmt(leafTop)}、平らな所の半径 ${fmt(leafFlat)}、下端 ${fmt(leaf.y - leaf.ry)}（塀 ${fmt(fence.maxY)}）、側面の傾き ${fmt(clumpSideSlopeDeg(leaf))}°`);
-  if (!(leaf.y - leaf.ry > fence.maxY)) errors.push('塀の上の葉が塀に当たる');
-  if (!(Math.abs(leaf.z - (fence.minZ + fence.maxZ) / 2) < leafFlat - 0.2)) errors.push('塀の上の葉の平らな所が塀をまたいでいない');
-
-  // --- ⑤の枝の先から塀を跳び越えられるか（歩いて落ちると塀に当たる＝跳ぶ必要がある）---
-  const b5 = get('⑤の枝（北）', 'beam');
-  const v = Math.sqrt(2 * GRAVITY * JUMP_HEIGHT);
-  const tFar = Math.abs(b5.p2[2] - fence.minZ) / MOVE_SPEED;
-  const yJump = b5.p2[1] + v * tFar - 0.5 * GRAVITY * tFar * tFar;
-  infos.push(`⑤の枝の先 → 塀：跳ぶと向こう面で底 ${fmt(yJump)}（塀 ${fmt(fence.maxY)}）`);
-  if (!(yJump > fence.maxY + 0.1)) errors.push('⑤の枝の先から塀を跳び越えられない');
-
-  /**
-   * 岩づたいには塀を越えられないこと（第4版で廃止した道）。
-   * いちばん高い岩に乗って走って跳んでも、足が板塀の上面に届かない。
-   */
-  const rocks = solids.filter((o): o is ClumpDef => o.kind === 'clump' && o.name.includes('岩') && !o.name.includes('台地'));
-  const rockTop = Math.max(...rocks.map((r) => r.y + r.ry));
-  infos.push(`いちばん高い岩 ${fmt(rockTop)} ＋ 跳躍 ${JUMP_HEIGHT} = ${fmt(rockTop + JUMP_HEIGHT)}（板塀 ${fmt(fence.maxY)}）`);
-  if (rockTop + JUMP_HEIGHT >= fence.maxY) errors.push('岩に乗って跳ぶと塀に届いてしまう（岩の道は廃止したはず）');
-
-  // --- どこからどこへ行けるか（地面から順にたどる）---
-  const forestSetup: ReachSetup = {
-    // 手前の地面と、塀の向こうの沢を分ける（台地は別の箱なので自動的に別扱い）
-    region: (_x, z) => (z > fence.maxZ ? '地面（手前）' : '地面（奥）'),
-    // 外周の茂みと工場の壁には立てない
+  const setup: ReachSetup = {
+    region: (_x, z) => (z > fence.maxZ ? '裏庭' : '沢の底'),
     skipBox: (b) => b.name.startsWith('茂み') || b.name === '工場の壁',
-    // 塀を跳び越える着地点を細かく見るため、地面の点を 0.5m 刻みにする
     groundStep: 0.5,
   };
-  const withVine = reachability(stage, forestSetup, '地面（手前）', [['地面（手前）', '①の木・幹']]);
-  // ツタ無し（倒木のルート）。沢の登り返しだけは使える（詰み防止なので外せない）
-  const withoutVine = reachability(stage, forestSetup, '地面（手前）', [['地面（奥）', '登り返しの木の枝']]);
-  // 沢に落ちた猫が、登り返しのツタで林冠へ戻れるか
-  const fromRavine = reachability(stage, forestSetup, '地面（奥）', [['地面（奥）', '登り返しの木の枝']]);
+  const ivy: Array<[string, string]> = [['裏庭', 'ツタの木・幹']];
+  const goal = '段ボール・底';
+  const route = reachability(stage, setup, '裏庭', ivy);
+  expectRoute(ctx, route, {
+    goal, atLeast: 9,
+    reach: ['ツタの木・幹', '小屋の屋根', '荷台の丸太', '板塀', '沢の底', '岸・北', '②の木・幹', '③の木・幹', '大クスノキの枝1', '大クスノキの枝6', '排水口3', '台地', '社の段'],
+  });
 
-  const key = ['①の木・幹', '②の木・幹', '③の木・幹', '塀の上の葉', '④の枝（北）', '⑤の枝（北）', '⑦の枝（北）',
-    '地面（奥）', '登り返しの木の枝', '林冠の木P・樹冠', '林冠の木T・樹冠', '台地'];
-  infos.push('到達できるまでの移動回数（ツタあり）：' + key.map((k) => `${k} ${moves(withVine, k) ?? '×'}`).join('、'));
-
-  const cross = moves(withVine, '地面（奥）');
-  if (cross === undefined) errors.push('塀の向こうへ行けない（ルートが成立していない）');
-  else infos.push(`塀の向こう（沢）まで最短 ${cross} 回の移動：${withVine.get('地面（奥）')!.join(' → ')}`);
-
-  const toPlateau = moves(withVine, '台地');
-  if (toPlateau === undefined) errors.push('崖の上（台地）へ行けない＝ゴールへ行けない');
-  else {
-    infos.push(`崖の上まで最短 ${toPlateau} 回の移動：${withVine.get('台地')!.join(' → ')}`);
-    if (toPlateau < 8) errors.push(`崖の上へ ${toPlateau} 回で行けてしまう（簡単すぎる。8回以上にする）`);
-    // 台地へは林冠を渡ってしか行けない（崖は 4.0 あって地面から跳んでも届かない）
-    if (!withVine.get('台地')!.some((n) => n.includes('樹冠'))) {
-      errors.push('林冠を通らずに崖の上へ行けてしまう：' + withVine.get('台地')!.join(' → '));
-    }
+  // どの段にも道が2本以上あること：1本ずつ塞いで、残りで行けるかを見る
+  const others: Array<[string, string, RegExp, string]> = [
+    ['塀：ツタだけ', '裏庭', /小屋の屋根|荷台の丸太$/, '板塀'],
+    ['塀：小屋だけ', '裏庭', /ツタの木|荷台の丸太$/, '板塀'],
+    ['塀：軽トラだけ', '裏庭', /ツタの木|小屋の屋根/, '板塀'],
+    ['石垣：大クスノキ（下から）', '岸・北', /排水口|②の|③の/, '台地'],
+    ['石垣：大クスノキ（塀の上から、地面に降りずに）', '板塀', /排水口|^岸|沢の底|^大クスノキの枝[123]$/, '台地'],
+    ['石垣：排水口', '岸・北', /大クスノキ/, '台地'],
+    ['石段：柵の下', '台地', /社の岩$/, '社の段'],
+    ['石段：脇の岩', '台地', /石段/, '社の段'],
+    ['沢から裏庭へ戻る', '岸・南', /ツタの木/, '裏庭'],
+  ];
+  for (const [label, from, ban, to] of others) {
+    const p = without(stage, setup, from, ivy, ban, to);
+    if (p) infos.push(`${label}：${p.length - 1} 回（${p.join(' → ')}）`);
+    else errors.push(`${label}：行けない`);
   }
-  infos.push(`崖の高さ ${fmt(plateau.maxY)}（地面から跳んで上がれるのは ${JUMP_HEIGHT}）`);
-  if (plateau.maxY <= JUMP_HEIGHT + AUTOSTEP) errors.push('崖が低く、地面から跳んで台地に上がれてしまう');
+  // 塀の面・石垣の面・石段の段は、跳んでも越えられない
+  if (fence.maxY <= JUMP_HEIGHT + AUTOSTEP) errors.push('板塀が低く、地面から跳び乗れてしまう');
+  if (byName('台地').maxY - byName('岸・北').maxY <= JUMP_HEIGHT + AUTOSTEP) errors.push('石垣が低く、岸から跳び乗れてしまう');
+  const step = byName('社の段').maxY - byName('台地').maxY;
+  if (step <= JUMP_HEIGHT + AUTOSTEP) errors.push(`社の段が ${fmt(step)} しかなく、そのまま跳び乗れてしまう`);
+  // 柵の下は、猫だけがくぐれる
+  const under = byName('通行止めの柵').minY - byName('台地').maxY;
+  infos.push(`通行止めの柵の下：${fmt(under)}（猫の高さ ${CAT_HEIGHT}）`);
+  if (!(under > CAT_HEIGHT + 0.04 && under < 0.45)) errors.push('柵の下の高さが合わない');
+  checkBox(ctx);
+}
 
-  /**
-   * ツタはいちばん短い道だが、唯一の道ではない（倒木から⑥へ上がる道が別にある）。
-   * ツタを見つけると手数が減る＝探す価値がある、という形にしてある。
-   */
-  if (!withVine.has('塀の上の葉')) errors.push('ルートA（ツタ）が成立していない');
-  const vineRoute = withVine.get('台地');
-  const noVineRoute = withoutVine.get('台地');
-  if (!noVineRoute) errors.push('ツタを使わないとゴールへ行けない（倒木のルートが途切れている）');
-  /**
-   * ツタの値打ちは手数ではなく「**沢に落ちずに済む**」こと。
-   * ③の細い枝 → 塀の上の葉 と渡ると、そのまま林冠へ入れる。
-   * ④・⑤・⑦から塀を跳び越えた猫は沢の地面に降りるので、登り返しのツタを探すことになる。
-   */
-  infos.push(`ツタのルートは沢に降りずに林冠へ入れる：${vineRoute?.includes('地面（奥）') ? '降りてしまう' : 'OK'}`
-    + `（倒木のルートは ${noVineRoute?.includes('地面（奥）') ? '沢を経由する' : '沢を通らない'}）`);
-  if (vineRoute?.includes('地面（奥）')) errors.push('ツタのルートでも沢に落ちてしまう（塀の上の葉から林冠へ直接入れていない）');
-  // 塀を越える所が4か所あること（③の葉／⑦／④／⑤）
-  for (const branch of ['⑦の枝（北）', '④の枝（北）', '⑤の枝（北）']) {
-    if (!withVine.has(branch)) errors.push(`${branch} へ行けない（塀を越える道が1つ減っている）`);
-  }
-  // ツタ無し（倒木の道）でも塀を越えられる
-  if (!withoutVine.has('⑤の枝（北）')) errors.push('倒木のルートが成立していない');
-  if (!withoutVine.has('地面（奥）')) errors.push('ツタを使わないルートで塀を越えられない');
-
-  /**
-   * 詰み防止：塀を跳び越えて沢の地面に落ちた猫が、登り返しのツタで林冠へ戻れること。
-   * 板塀は向こう側からも登れないので、ここが無いと沢に閉じ込められる。
-   */
-  if (!fromRavine.has('台地')) errors.push('沢に落ちると戻れない（登り返しのツタから林冠へ行けない）');
-  else infos.push(`沢に落ちても、登り返しのツタから ${moves(fromRavine, '台地')} 回で崖の上へ戻れる`);
-
-  // --- 樹冠（第4版から乗れる）---
-  const canopies = [...withVine.keys()].filter((n) => n.includes('樹冠'));
-  infos.push(`乗れる樹冠 ${canopies.length} か所（第4版から木のてっぺんに乗れる）`);
-  if (canopies.length < 7) errors.push('樹冠に乗れる所が少なすぎる（林冠ルートが成立していない）');
-  infos.push(`立てる場所のうち ${withVine.size} か所へ到達できる（行き止まりを含む）`);
-
-  // --- ゴール ---
+/** 段ボールに猫が入るか */
+function checkBox({ stage, errors, infos }: Ctx): void {
   const goal = stage.interactables.find((d) => d.kind === 'goal');
-  if (goal && goal.kind === 'goal') {
-    const iw = goal.w - 2 * goal.wall;
-    const id = goal.d - 2 * goal.wall;
-    infos.push(`ゴール：段ボールの内寸 ${fmt(iw)} × ${fmt(id)}（猫 ${CAT_LENGTH} × ${CAT_WIDTH} が丸まって入る）`);
-    if (!(iw > CAT_LENGTH + 0.02 && id > CAT_WIDTH + 0.02)) errors.push('段ボールに猫が入らない');
-    if (!(goal.z < plateau.maxZ)) errors.push('段ボールが崖の上に置かれていない');
-  }
-  void beamCorners;
-  void ({} as CylinderDef);
+  if (!goal || goal.kind !== 'goal') { errors.push('ゴールが無い'); return; }
+  const iw = goal.w - 2 * goal.wall;
+  const id = goal.d - 2 * goal.wall;
+  infos.push(`ゴール：段ボールの内寸 ${fmt(iw)} × ${fmt(id)}（猫 ${CAT_LENGTH} × ${CAT_WIDTH} が丸まって入る）`);
+  if (!(iw > CAT_LENGTH + 0.02 && id > CAT_WIDTH + 0.02)) errors.push('段ボールに猫が入らない');
 }
 
 // ---------------------------------------------------------------
 // 工場：床からゴール（事務所のキーボード）まで行けるか
 // ---------------------------------------------------------------
-const NOT_FOOTING = new Set([
-  '工場・西壁', '工場・東壁', '工場・北壁', '工場・南壁（西）', '工場・シャッター',
-  '事務所・西壁', '事務所・東壁', '事務所・北壁', '事務所・南壁（西）', '事務所・南壁（東）',
-  '事務所・窓の上', '事務所・窓の下',
-]);
-
-function factoryChecks({ stage, byName, errors, infos }: Ctx): void {
+function factoryChecks(ctx: Ctx): void {
+  const { stage, byName, errors, infos } = ctx;
   const setup: ReachSetup = {
     // 地面は「工場の中」と「屋外」に分ける（壁は blocked() が遮る。シャッターの下だけ通れる）
-    region: (x, z) => (x > -14 && x < 6 && z > -8 && z < 20 ? '工場の床' : '屋外の地面'),
-    // 壁・シャッターの上には立てない（上に屋根が載っている）
-    skipBox: (b) => NOT_FOOTING.has(b.name),
+    region: (x, z) => (x > -14 && x < 6 && z > -7 && z < 20 ? '工場の床' : '屋外の地面'),
+    // 壁・シャッター・屋根の上には立てない
+    skipBox: (b) => /^工場・(?!北壁（東の口の下）)|^事務所・(?!2階の床)|^工場の屋根|^屋根の換気|^事務所の屋根|の押しボタン$|ボタン$|^排気ダクトの(横|天井)/.test(b.name),
   };
-  // 登れる面（押し当てて登る）は、跳ぶ以外のつながりとして渡す
-  const climbEdges: Array<[string, string]> = [
-    ['踏み台の木箱', '機械B'],          // 機械Bの金網
-    ['工場の床', '中2階の踊り場'],       // 点検はしご（東）
-    ['工場の床', '木箱の山（ネット）'],   // 荷崩れ防止ネット
-    ['工場の床', '機械A'],              // 立てかけた木パレット
-    ['キャットウォーク', '鉄骨A'],       // 点検はしご（西壁）
-    ['吊り荷（大）', 'ベルトの降り口'],   // スイッチを入れた急なコンベア（鉄骨A→鉄骨B の唯一の道）
-    ['工場の床', '中2階の踊り場'],       // 押せる台車を動かして上がる
+  const crane = stage.interactables.find((d) => d.kind === 'carrier')!;
+  if (crane.kind !== 'carrier') return;
+  // 呼び寄せた荷へ、棚の上から跳べるか（荷は北に停まっているので、つながりとして渡す）
+  const rack = byName('棚西4.2');
+  const load = { south: crane.z + crane.moveZ + crane.d / 2, rise: crane.top - rack.maxY };
+  const jump = rack.minZ - load.south;
+  infos.push(`呼び寄せた吊り荷：棚から ${fmt(jump)} 先・+${fmt(load.rise)}（届く距離 ${fmt(jumpReach(load.rise))}）`);
+  if (!(jump > 0.3 && load.rise <= JUMP_HEIGHT - 0.15 && jump < jumpReach(load.rise) - 0.25)) errors.push('棚の上から吊り荷へ跳べない');
+  const edges: Array<[string, string]> = [['棚西4.2', '吊り荷'], ['吊り荷', '棚西4.2']];
+
+  const goal = 'キーボード・本体';
+  const start = '屋外の地面';
+  const route = reachability(stage, setup, start, edges);
+  expectRoute(ctx, route, {
+    goal, atLeast: 13,
+    reach: ['工場の床', '棚西4.2', '吊り荷', 'プレス機', '横引きダクト', 'キャットウォーク', '排気ダクトの底', '渡り屋根', '庇1', '庇2', '庇3', '庇（東）', '窓台', '事務所・2階の床', '中2階の物置'],
+  });
+  const path = route.get(goal);
+  if (path && !path.includes('庇（東）')) errors.push('庇を通らずに窓へ行けてしまう：' + path.join(' → '));
+
+  const others: Array<[string, string, RegExp, string]> = [
+    ['棚を跳んで登る', '工場の床', /フォーク|作業台|旋盤|工作機械|プレス機/, 'キャットウォーク'],
+    ['フォークリフトから棚へ', '工場の床', /^棚東0\.7|^棚西1\.4|作業台|旋盤|工作機械|プレス機/, 'キャットウォーク'],
+    ['機械の頭づたい（クレーンを使わない）', '工場の床', /^棚|吊り荷/, 'キャットウォーク'],
+    ['外へ：東の口 → 渡り屋根 → 室外機', 'キャットウォーク', /排気ダクト/, '庇1'],
+    ['事務室へ：小窓を抜ける', '事務所・2階の床', /^$/, goal],
+    ['屋外に落ちてもシャッターから戻れる', '屋外の地面', /^$/, '工場の床'],
   ];
-  const route = reachability(stage, setup, '屋外の地面', climbEdges);
-  const key = [
-    '木箱C', 'コンベア', '機械B', 'ダクト（横）', 'キャットウォーク', '鉄骨A', '鉄骨B',
-    'ダクト（天窓へ）', '工場の屋根（天窓の北）', '屋外ダクト', '室外機・架台', '事務所の屋根',
-    '事務所のダクト', '窓台', '事務所・2階の床', '事務机', 'キーボード・本体',
-  ];
-  infos.push('到達できるまでの移動回数：' + key.map((k) => `${k} ${moves(route, k) ?? '×'}`).join('、'));
-
-  const goal = moves(route, 'キーボード・本体');
-  if (goal === undefined) errors.push('ゴール（キーボード）まで行けない');
-  else {
-    infos.push(`ゴールまで最短 ${goal} 回の移動：${route.get('キーボード・本体')!.join(' → ')}`);
-    // 第2版（コンベアを道の途中に移し、吊り荷への跳び降りを足した）で 15 手。
-    // ここが 14 を下回ったら、どこかに登りを飛ばせる近道ができている
-    if (goal < 14) errors.push(`ゴールへ ${goal} 回で行けてしまう（近道がある）`);
+  for (const [label, from, ban, to] of others) {
+    const p = without(stage, setup, from, edges, ban, to);
+    if (p) infos.push(`${label}：${p.length - 1} 回（${p.join(' → ')}）`);
+    else errors.push(`${label}：行けない`);
   }
-  // 事務所の窓へは、工場の中を登って屋根を通るしかないこと（外から直接登れない）
-  const outside = reachability(stage, setup, '屋外の地面', climbEdges);
-  const toWindow = outside.get('窓台');
-  if (!toWindow) errors.push('屋外から窓台へ行けない');
-  else if (!toWindow.some((n) => n.includes('屋根'))) {
-    errors.push('屋根を通らずに事務所の窓へ行けてしまう：' + toWindow.join(' → '));
+  // 外の地面から、工場の中を通らずに渡り屋根へは上がれない
+  const outside = without(stage, setup, start, edges, /工場の床/, '渡り屋根') ?? without(stage, setup, start, edges, /工場の床/, '渡り屋根（東）');
+  if (outside) errors.push('工場に入らずに渡り屋根へ上がれてしまう：' + outside.join(' → '));
+  // 庇を踏み外しても、短く戻れる
+  for (const roof of ['渡り屋根', '渡り屋根（東）']) {
+    const p = without(stage, setup, roof, edges, /キャットウォーク|工場の床/, '庇1');
+    if (!p) errors.push(`${roof} に落ちると庇へ戻れない`);
+    else infos.push(`${roof} に落ちても ${p.length - 1} 回で庇へ戻れる（${p.join(' → ')}）`);
+    if (without(stage, setup, roof, edges, /^庇|キャットウォーク/, '窓台')) errors.push(`${roof} から庇を通らずに窓へ行けてしまう`);
   }
-  // 落ちても詰まないこと（屋外へ落ちたら、シャッターの下から工場へ戻れる）
-  if (!route.has('工場の床')) errors.push('シャッターの下から工場へ入れない');
-
-  // 窓台を跳び外して配管ラックに落ちたとき、短く戻れること（SPEC 7「戻る距離を長くしない」）
-  const fromRack = reachability(stage, setup, '配管ラック', climbEdges);
-  const back = moves(fromRack, '窓台');
-  if (back === undefined) errors.push('配管ラックに落ちると窓台へ戻れない（受け止めの意味が無い）');
-  else {
-    infos.push(`配管ラック（天端 ${fmt(byName('配管ラック').maxY)}）から窓台まで ${back} 回の移動で戻れる`);
-    if (back > 2) errors.push(`配管ラックから窓台へ戻るのに ${back} 回かかる（受け止めの位置が遠い）`);
+  // 荷物のある段は、真上の段とのすき間に猫が入れないこと（荷の上を歩いて抜けられない）
+  for (const b of stage.boxes.filter((o) => /（棚[東西]/.test(o.name) && o.h > 1)) {
+    const above = stage.boxes.filter((o) => /^棚[東西]\d/.test(o.name) && o.x === stage.boxes.find((r) => b.name.includes(`（${r.name}・`))?.x && o.top - o.h > b.top - 0.01)
+      .map((o) => o.top - o.h - b.top).sort((a, c) => a - c)[0];
+    if (above !== undefined && above >= CAT_HEIGHT) errors.push(`${b.name} の上に猫が入れてしまう（すき間 ${fmt(above)}）`);
   }
-
-  // 天窓の穴：猫が通れる広さか
-  const north = byName('工場の屋根（天窓の北）');
-  const south = byName('工場の屋根（天窓の南）');
-  const west = byName('工場の屋根（西）');
-  const east = byName('工場の屋根（東）');
-  const holeX = east.minX - west.maxX;
-  const holeZ = south.minZ - north.maxZ;
-  infos.push(`天窓の穴：${fmt(holeX)} × ${fmt(holeZ)} m（猫 ${CAT_WIDTH} × ${CAT_LENGTH}）`);
-  if (!(holeX > CAT_LENGTH + 0.3 && holeZ > CAT_LENGTH + 0.3)) errors.push('天窓の穴が猫に対して狭い');
-
-  // 窓：開口の高さと、窓台の張り出し
-  const sill = byName('窓台');
-  const above = byName('事務所・窓の上');
-  const floor2 = byName('事務所・2階の床');
-  infos.push(`事務所の窓：開口 ${fmt(sill.maxY)}〜${fmt(above.minY)}（高さ ${fmt(above.minY - sill.maxY)}）、`
-    + `窓台は壁から ${fmt(sill.maxZ - byName('事務所・南壁（西）').maxZ)} 張り出し、2階の床は ${fmt(floor2.maxY)}`);
-  if (!(above.minY - sill.maxY > CAT_HEIGHT + 0.3)) errors.push('窓の開口が猫に対して低い');
+  // 腹ばいで抜ける所の寸法
+  const duct = { w: byName('排気ダクトの横（東）').minX - byName('排気ダクトの横（西）').maxX, h: byName('排気ダクトの天井').minY - byName('排気ダクトの底').maxY };
+  infos.push(`排気ダクトの内のり：${fmt(duct.w)} × ${fmt(duct.h)}（猫 ${CAT_WIDTH} × ${CAT_HEIGHT}）`);
+  if (!(duct.w > CAT_WIDTH + 0.2 && duct.h > CAT_HEIGHT + 0.1)) errors.push('排気ダクトを猫が通れない');
+  const win = byName('事務所・窓の上').minY - byName('窓台').maxY;
+  infos.push(`事務所の窓：高さ ${fmt(win)}`);
+  if (!(win > CAT_HEIGHT + 0.3)) errors.push('窓の開口が猫に対して低い');
 }
 
-/** 家：庭から入って、吹き抜けの梁の上の猫ベッドまで行けるか */
-function houseChecks({ stage, byName, errors, infos }: Ctx): void {
+/** 家：庭から入って、梁の上の猫ベッドまで行けるか */
+function houseChecks(ctx: Ctx): void {
+  const { stage, byName, errors, infos } = ctx;
   const setup: ReachSetup = {
-    // 地面は「家の中（1階）」と「庭」に分ける（壁は blocked() が遮る。網戸のすき間だけ通れる）
-    region: (x, z) => (x > -8 && x < 8 && z > -7 && z < 7 ? '1階の床' : '庭'),
-    skipBox: (b) => b.name.startsWith('家・') || b.name.startsWith('階段室の壁') || b.name === '網戸',
-    groundStep: 0.5,
+    region: (x, z) => (x > -8 && x < 8 && z > -7 && z < 6.5 && !(x > 0 && z > 5) && !(x < -6.8 && z > 5) ? '床下' : '庭'),
+    skipBox: (b) => /^家・|^家の屋根|^間仕切り|^基礎|^束|^窓ガラス|^網戸|^ふすま|^敷居$|の束\d/.test(b.name),
+    groundStep: 0.35,
   };
-  // 登れる面・ギミックのつながり
-  const climbEdges: Array<[string, string]> = [
-    ['1階の床', '2階の床（北）'],        // 麻ひもの柱を登る（吹き抜けの北のふち）
-    ['2階の床（北）', 'タンス'],         // 引き出しを開けて段にし、タンスの上へ
-    ['1階の床', '階段1段目'],           // 階段室のドアを開ける
+  const hatch: [string, string] = ['床下', '台所の床'];
+  const rope: [string, string] = ['茶だんす', '2階の床（北）'];
+  const fusuma: [string, string] = ['居間の床', '北の間の床'];
+  const drawer: [string, string] = ['2階の床（北西）', 'タンス'];
+  const edges = [hatch, rope, fusuma, drawer];
+  const goal = '猫ベッド・クッション';
+  const route = reachability(stage, setup, '庭', edges);
+  expectRoute(ctx, route, {
+    goal, atLeast: 11,
+    reach: ['床下', '縁側', '居間の床', '台所の床', '北の間の床', '玄関の床', '壁の棚2', '茶だんす', '箱階段8', '2階の床（北）', '渡り廊下', 'タンス', '廊下の本棚（高い）', '西の梁（南北）', '中の梁（西）', '南の梁（中）', '中の梁（東）'],
+  });
+  const only = (...keep: Array<[string, string]>): Array<[string, string]> => keep;
+  const others: Array<[string, string, Array<[string, string]>, RegExp, string]> = [
+    ['家へ：網戸のすき間', '庭', only(), /^床下/, '居間の床'],
+    ['家へ：床下から台所の穴', '庭', only(hatch), /^縁側/, '台所の床'],
+    ['2階へ：壁の棚', '居間の床', only(), /茶だんす|箱階段/, '渡り廊下'],
+    ['2階へ：麻ひもの柱', '居間の床', only(rope), /壁の棚|箱階段/, '2階の床（北）'],
+    ['2階へ：ふすまの奥の箱階段', '居間の床', only(fusuma), /壁の棚|茶だんす/, '2階の床（北）'],
+    ['梁へ：箪笥の引き出し', '2階の床（北）', only(drawer), /本棚/, goal],
+    ['梁へ：廊下の本棚', '渡り廊下', only(), /タンス/, goal],
   ];
-  const route = reachability(stage, setup, '庭', climbEdges);
-  const key = ['1階の床', '飾り棚の段4', '2階の床（西・南）', '2階の床（東）', '手すり（東）', 'タンス', '2階の本棚（上段）', '梁', '梁（南北）', '猫ベッド・クッション'];
-  infos.push('到達できるまでの移動回数：' + key.map((k) => `${k} ${moves(route, k) ?? '×'}`).join('、'));
-
-  const goal = moves(route, '猫ベッド・クッション');
-  if (goal === undefined) errors.push('ゴール（猫ベッド）まで行けない');
-  else {
-    infos.push(`ゴールまで最短 ${goal} 回の移動：${route.get('猫ベッド・クッション')!.join(' → ')}`);
-    // 登り（麻ひもの柱など）は1回の移動として数える。
-    // 走り（3.0）を足したことで、梁（南北）からゴールへ一跳びで届くようになり 6 → 5 手になった。
-    // 道筋は変わっていない（必ずタンスの引き出しを通る）ので、下限を 5 に合わせる。
-    // ここが 5 を下回ったら、手すりから直接ゴールへ跳べる近道が復活している
-    if (goal < 5) errors.push(`ゴールへ ${goal} 回で行けてしまう（近道がある）`);
-    if (!route.get('猫ベッド・クッション')!.includes('タンス')) {
-      errors.push('引き出しを使わずにゴールへ行ける道ができている：' + route.get('猫ベッド・クッション')!.join(' → '));
-    }
+  for (const [label, from, use, ban, to] of others) {
+    const p = without(stage, setup, from, use, ban, to);
+    if (p) infos.push(`${label}：${p.length - 1} 回（${p.join(' → ')}）`);
+    else errors.push(`${label}：行けない`);
   }
-  if (!route.has('1階の床')) errors.push('網戸のすき間から家に入れない');
-
-  // 網戸のすき間：猫が通れる広さか
-  const screen = byName('網戸');
-  const win = byName('家・掃き出し窓の下');
-  const gap = win.maxX - screen.maxX;
-  infos.push(`網戸のすき間：幅 ${fmt(gap)}（猫の幅 ${CAT_WIDTH}）、サッシの高さ ${fmt(win.maxY)}`);
-  if (!(gap > CAT_WIDTH + 0.02)) errors.push('網戸のすき間が狭すぎて通れない');
-  if (!(win.maxY < 0.85)) errors.push('窓のサッシが高すぎて庭から乗れない');
-
-  // 吹き抜け：2階の床に穴が開いていること
-  const west = byName('2階の床（西・南）');
-  const east = byName('2階の床（東）');
-  const north = byName('2階の床（北）');
-  const south = byName('2階の床（南）');
-  // 梁は手すりから1回で乗れない高さか（乗れてしまうとゴール直行の近道になる）
+  // 仕掛けを使わないと行けないこと
+  const slip = without(stage, setup, '居間の床', only(), /^2階|^渡り|茶だんす|壁の棚/, '北の間の床');
+  if (slip) errors.push('ふすまを開けずに北の間へ行けてしまう：' + slip.join(' → '));
+  if (without(stage, setup, '2階の床（北）', only(), /本棚/, goal)) errors.push('引き出しも本棚も使わずに梁へ行けてしまう');
+  if (without(stage, setup, '中の梁（西）', only(), /^南の梁/, goal)) errors.push('梁を跳び移らずに猫ベッドへ行けてしまう');
+  // 手すりから梁へは届かない
+  const rail = byName('手すり（南）').maxY;
   const beamTop = Math.max(...(stage.solids ?? []).filter((s) => s.kind === 'beam').map((s) => s.p1[1]));
-  const railTop = byName('手すり（東）').maxY;
-  const reach = railTop + JUMP_HEIGHT + AUTOSTEP;
-  infos.push(`梁の天端 ${fmt(beamTop)}（手すり ${fmt(railTop)} からの到達上限 ${fmt(reach)}）`);
-  if (beamTop <= reach) errors.push('手すりから梁へ直接跳べてしまう（ゴールへの近道）');
-
-  infos.push(`吹き抜け：x ${fmt(west.maxX)}〜${fmt(east.minX)}、z ${fmt(north.maxZ)}〜${fmt(south.minZ)}`);
-  if (!(east.minX - west.maxX > 2 && south.minZ - north.maxZ > 2)) errors.push('吹き抜けが狭い');
-
-  // ソファの下：猫がくぐれるか
-  const seat = byName('ソファの座面');
-  infos.push(`ソファの下：${fmt(seat.minY)}（猫の高さ ${CAT_HEIGHT}）`);
-  if (!(seat.minY > CAT_HEIGHT + 0.02)) errors.push('ソファの下を猫がくぐれない');
+  infos.push(`梁の天端 ${fmt(beamTop)}（手すり ${fmt(rail)} からの到達上限 ${fmt(rail + JUMP_HEIGHT)}）`);
+  if (beamTop <= rail + JUMP_HEIGHT) errors.push('手すりから梁へ直接跳べてしまう');
+  // すき間の寸法
+  const gap = byName('家・南壁（東）').minX - byName('網戸').maxX;
+  const under = byName('居間の床').minY;
+  infos.push(`網戸のすき間：${fmt(gap)}、床下の高さ：${fmt(under)}、縁の下：${fmt(byName('縁側').minY)}（猫 ${CAT_WIDTH} × ${CAT_HEIGHT}）`);
+  if (!(gap > CAT_WIDTH + 0.1)) errors.push('網戸のすき間が狭すぎて通れない');
+  if (!(under > CAT_HEIGHT + 0.05)) errors.push('床下を猫がくぐれない');
+  const holeX = byName('台所の床（北東）').minX - byName('台所の床（北西）').maxX;
+  const holeZ = byName('台所の床').minZ - byName('台所の床（奥）').maxZ;
+  infos.push(`床下収納の穴：${fmt(holeX)} × ${fmt(holeZ)}（猫の長さ ${CAT_LENGTH}）`);
+  if (!(holeX > catTurnDiameter && holeZ > catTurnDiameter)) errors.push('床下収納の穴が猫に対して狭い');
 }
 
 const ok = [

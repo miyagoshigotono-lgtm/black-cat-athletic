@@ -1,10 +1,9 @@
 import type RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
-import type { Interactable, ClawHit } from './Interactable';
+import { isPowered, type Interactable, type ClawHit, type Powered } from './Interactable';
 import type { CatController } from '../player/CatController';
 import type { Physics } from '../core/Physics';
 import type { SwitchDef } from '../stages/stageTypes';
-import { Conveyor } from './Conveyor';
 
 /** レバーの色（止まっている／動いている） */
 const COLOR_OFF = 0xb04a3a;
@@ -24,9 +23,9 @@ export class Switch implements Interactable {
   private on: boolean;
   private readonly initialOn: boolean;
   private readonly targetNames: readonly string[];
-  private targets: Conveyor[] = [];
+  private targets: Array<Interactable & Powered> = [];
   private readonly lever: THREE.Mesh;
-  private readonly leverMaterial: THREE.MeshLambertMaterial;
+  private readonly leverMaterial: THREE.MeshStandardMaterial;
 
   constructor(def: SwitchDef, physics: Physics, scene: THREE.Scene) {
     this.name = def.name;
@@ -42,13 +41,13 @@ export class Switch implements Interactable {
 
     const panel = new THREE.Mesh(
       new THREE.BoxGeometry(def.w, def.height, def.d),
-      new THREE.MeshLambertMaterial({ color: 0x565d66 }),
+      new THREE.MeshStandardMaterial({ color: 0x565d66, metalness: 0.6, roughness: 0.45 }),
     );
     panel.position.set(def.x, def.y, def.z);
     scene.add(panel);
 
     // レバー（見た目だけ）。盤の手前に出す
-    this.leverMaterial = new THREE.MeshLambertMaterial({ color: this.on ? COLOR_ON : COLOR_OFF });
+    this.leverMaterial = new THREE.MeshStandardMaterial({ color: this.on ? COLOR_ON : COLOR_OFF, roughness: 0.35 });
     const thin = Math.min(def.w, def.d);
     this.lever = new THREE.Mesh(new THREE.BoxGeometry(thin * 0.5, def.height * 0.7, thin * 0.5), this.leverMaterial);
     this.lever.position.set(def.x, def.y, def.z);
@@ -63,7 +62,7 @@ export class Switch implements Interactable {
   link(find: (name: string) => Interactable | undefined): void {
     this.targets = this.targetNames
       .map((n) => find(n))
-      .filter((o): o is Conveyor => o instanceof Conveyor);
+      .filter((o): o is Interactable & Powered => o !== undefined && isPowered(o));
   }
 
   onClaw(_hit: ClawHit, _cat: CatController): boolean {
@@ -82,11 +81,23 @@ export class Switch implements Interactable {
 
   private setOn(on: boolean): void {
     this.on = on;
-    this.leverMaterial.color.setHex(on ? COLOR_ON : COLOR_OFF);
-    this.lever.rotation.x = on ? -0.4 : 0.4;
+    this.show(on);
     for (const t of this.targets) {
       // つながっている物の状態を、スイッチに合わせる
       if (t.isRunning !== on) t.toggle();
     }
+  }
+
+  private show(on: boolean): void {
+    this.leverMaterial.color.setHex(on ? COLOR_ON : COLOR_OFF);
+    this.lever.rotation.x = on ? -0.4 : 0.4;
+  }
+
+  /** 同じ物につながったスイッチが2つあるとき、もう片方で動かされた状態に合わせる */
+  fixedUpdate(): void {
+    const now = this.targets[0]?.isRunning;
+    if (now === undefined || now === this.on) return;
+    this.on = now;
+    this.show(now);
   }
 }

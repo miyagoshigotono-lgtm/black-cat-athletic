@@ -28,6 +28,16 @@ export class CameraRig {
     return this.play.yaw;
   }
 
+  /** 演出中にピントを合わせる距離 [m] */
+  get introFocus(): number | null {
+    return this.intro ? this.intro.focus : null;
+  }
+
+  /** 導入演出が始まってからの時間 [s] */
+  get introTime(): number {
+    return this.intro ? this.intro.time : 0;
+  }
+
   /** 導入演出を始める */
   startIntro(intro: IntroCamera): void {
     this.intro = intro;

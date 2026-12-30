@@ -6,6 +6,15 @@ import type { InputState } from '../input/InputState';
 export const playCameraParams = {
   /** 猫からの標準距離 [m] */
   distance: 1.8,
+  /** スマホの標準距離 [m]。画面が小さく、1.8 では猫が指先より小さくなる */
+  phoneDistance: 1.45,
+  /** つまむ・ホイールで変えられる範囲 [m] */
+  minDistance: 0.95,
+  maxDistance: 2.6,
+  /** 横へ走ったときに後ろへ回り込む速さ [rad/s] */
+  followSpeed: 1.15,
+  /** 自分で視点を動かしてから、回り込みを再開するまで [s] */
+  followDelay: 0.7,
   /**
    * 注視点の高さ（猫の当たり判定の中心からの上乗せ）[m]。
    * 地面から 0.14 + 0.08 = 0.22。高さ 0.35 のトンネル内でも判定球（0.16〜0.28）が天井に触れない値。
@@ -44,6 +53,11 @@ export class PlayCamera {
   pitch = 0.35;
   /** 現在のカメラ距離（めり込み対策で縮む） */
   currentDistance = playCameraParams.distance;
+  /** 選ばれている距離 [m]（つまむ・ホイールで変わる） */
+  distance = playCameraParams.distance;
+  /** 横へ走ったとき、ゆっくり後ろへ回り込むか（スマホで両手が塞がるのを補う） */
+  follow = false;
+  private followWait = 0;
   /** 猫の不透明度（D 案の結果。描画側が使う） */
   catOpacity = 1;
 
@@ -78,6 +92,11 @@ export class PlayCamera {
     const look = input.consumeLook();
     this.yaw += look.yaw;
     this.pitch = THREE.MathUtils.clamp(this.pitch + look.pitch, p.minPitch, p.maxPitch);
+    this.distance = THREE.MathUtils.clamp(this.distance * input.consumeZoom(), p.minDistance, p.maxDistance);
+
+    // --- 回り込み（自分で視点を動かしている間は手を出さない） ---
+    this.followWait = look.yaw !== 0 || look.pitch !== 0 ? p.followDelay : Math.max(0, this.followWait - dt);
+    if (this.follow && this.followWait === 0) this.yaw -= input.moveX * p.followSpeed * dt;
 
     // --- 注視点とカメラ方向 ---
     this.target.set(catCenter.x, catCenter.y + p.targetHeight, catCenter.z);
@@ -86,14 +105,14 @@ export class PlayCamera {
 
     // --- A 案：球を飛ばして障害物までの距離を得る ---
     if (this.probe.radius !== p.probeRadius) this.probe = new RAPIER.Ball(p.probeRadius);
-    let allowed = p.distance;
+    let allowed = this.distance;
     const hit = this.world.castShape(
       this.target,
       this.identityRot,
       this.dir, // 単位ベクトルなので time_of_impact がそのまま距離[m]になる
       this.probe,
       0,
-      p.distance,
+      this.distance,
       true,
       RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
       undefined,

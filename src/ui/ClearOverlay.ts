@@ -1,50 +1,47 @@
+import { hasMemory } from '../core/progress';
+import type { Chapter } from '../story/story';
+import { button } from './Panel';
+
 /**
- * クリア表示（SPEC 9.1）。
- * 「クリア」とステージ名、「次のステージへ」「もう一度」「ステージ選択」を出す。
+ * 1話の終わり（SPEC 9.1）。「おしまい」と題、見つけたにおいの数、次の行き先を出す。
  */
 export interface ClearActions {
   /** もう一度同じステージを遊ぶ */
   onRetry: () => void;
-  /** 次のステージへ（次が無ければ渡さない） */
-  onNext?: { label: string; run: () => void };
-  /** ステージ選択画面へ戻る */
+  /** 次の話へ（次が無ければ渡さない） */
+  onNext?: () => void;
+  /** もくじへ戻る */
   onSelect: () => void;
 }
 
 export class ClearOverlay {
-  private readonly el: HTMLDivElement;
+  private readonly el = document.createElement('div');
+  private readonly count = document.createElement('div');
 
-  constructor(parent: HTMLElement, stageName: string, actions: ClearActions) {
-    this.el = document.createElement('div');
+  constructor(parent: HTMLElement, private readonly stageId: string, private readonly chapter: Chapter | null, name: string, actions: ClearActions) {
     this.el.className = 'clear-overlay';
-    const title = document.createElement('div');
-    title.className = 'clear-title';
-    title.textContent = 'クリア';
+    this.el.addEventListener('pointerdown', (e) => e.stopPropagation());
     const sub = document.createElement('div');
     sub.className = 'clear-sub';
-    sub.textContent = stageName;
-    this.el.append(title, sub);
-
+    sub.textContent = chapter ? `${chapter.number}　${chapter.title}` : name;
+    const title = document.createElement('div');
+    title.className = 'clear-title';
+    title.textContent = actions.onNext || !chapter ? 'つづく' : 'おしまい';
+    this.count.className = 'clear-count';
     const row = document.createElement('div');
-    row.className = 'clear-buttons';
-    if (actions.onNext) row.appendChild(this.button(actions.onNext.label, actions.onNext.run, true));
-    row.appendChild(this.button('もう一度', actions.onRetry, false));
-    row.appendChild(this.button('ステージ選択', actions.onSelect, false));
-    this.el.appendChild(row);
+    row.className = 'button-row';
+    if (actions.onNext) row.appendChild(button('つぎの話へ', 'paper-button primary', actions.onNext));
+    row.append(button('もう一度', 'paper-button', actions.onRetry), button('もくじへ', `paper-button${actions.onNext ? '' : ' primary'}`, actions.onSelect));
+    this.el.append(sub, title, this.count, row);
     parent.appendChild(this.el);
   }
 
-  private button(label: string, run: () => void, primary: boolean): HTMLButtonElement {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = primary ? 'clear-retry clear-primary' : 'clear-retry';
-    b.textContent = label;
-    b.addEventListener('pointerdown', (e) => e.stopPropagation());
-    b.addEventListener('click', run);
-    return b;
-  }
-
   show(): void {
+    if (this.chapter) {
+      const all = this.chapter.memories;
+      const found = all.filter((m) => hasMemory(this.stageId, m.id)).length;
+      this.count.textContent = `においの記憶　${found} ／ ${all.length}`;
+    }
     this.el.classList.add('visible');
   }
 }

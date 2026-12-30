@@ -39,15 +39,15 @@ export default defineConfig({
       manifest: {
         name: 'ねこのアクション２',
         short_name: 'ねこ2',
-        description: '猫として空間を攻略する3Dアスレチック。「ねこのアクション」の続き',
+        description: '「すこしだけ、あいている。」雨あがりの町を、猫のからだで抜けていく3Dアスレチック。「ねこのアクション」の続き',
         lang: 'ja',
         // base・start_url・scope・Service Worker のスコープを揃える
         start_url: base,
         scope: base,
         display: 'fullscreen',
         orientation: 'landscape',
-        background_color: '#101014',
-        theme_color: '#101014',
+        background_color: '#12161c',
+        theme_color: '#12161c',
         icons: [
           { src: 'pwa-64x64.png', sizes: '64x64', type: 'image/png' },
           { src: 'pwa-192x192.png', sizes: '192x192', type: 'image/png' },

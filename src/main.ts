@@ -3,6 +3,8 @@ import './style.css';
 import { Game } from './core/Game';
 import { getStageFromUrl, STAGE_ENTRIES } from './stages';
 import { showStageSelect } from './ui/StageSelect';
+import { hideDoor, painted, showDoor } from './ui/Door';
+import { CHAPTERS } from './story/story';
 
 async function boot(): Promise<void> {
   // Rapier（WASM埋め込み版）は使う前に初期化が必要
@@ -13,11 +15,19 @@ async function boot(): Promise<void> {
 
   // URL で指定が無ければステージ選択画面を出す（?stage=forest などなら、そのまま始める）
   const fromUrl = getStageFromUrl();
-  document.getElementById('loading')?.classList.add('hidden');
-  const stage = fromUrl ?? await showStageSelect(document.body, STAGE_ENTRIES);
+  let stage = fromUrl;
+  if (!stage) {
+    const chosen = showStageSelect(document.body, STAGE_ENTRIES);
+    hideDoor();
+    stage = await chosen;
+  }
+  // 話の扉を見せている間に組み立てる
+  showDoor(CHAPTERS[stage.id] ?? null);
+  await painted();
 
   const game = new Game(container, stage);
   game.start();
+  hideDoor();
 
   if (import.meta.env.DEV) {
     (window as unknown as { game: Game }).game = game;
@@ -30,5 +40,6 @@ async function boot(): Promise<void> {
 boot().catch((err) => {
   console.error(err);
   const loading = document.getElementById('loading');
+  loading?.classList.remove('hidden');
   if (loading) loading.textContent = `起動に失敗しました：${err instanceof Error ? err.message : String(err)}`;
 });

@@ -30,8 +30,8 @@ export class Climbable implements Interactable {
       physics.addStaticBox({ x: def.x, y: cy, z: def.z }, { x: def.w / 2, y: def.h / 2, z: def.d / 2 }, def.sensor ?? false),
     ];
 
-    // 見た目（グレーボックス段階の仮表現）
-    const material = def.look === 'vine' ? createVineMaterial(def.w, def.h) : createMeshMaterial(def.w, def.h, def.d);
+    // 見た目。登れる動作はどれも同じ
+    const material = def.look === 'vine' && !def.name.includes('麻') ? createVineMaterial(def.w, def.h) : createMeshMaterial(def);
     const host = stage.solids?.find((o) => o.name === def.embeddedIn);
     if (host && host.kind === 'cylinder') {
       // 丸い幹：幹より 1cm 外側に、登れる範囲の幅だけ巻き付けた帯
@@ -69,34 +69,65 @@ export class Climbable implements Interactable {
 
 }
 
-/** 格子模様の半透明マテリアル（1マス 5cm） */
-function createMeshMaterial(w: number, h: number, d: number): THREE.MeshLambertMaterial {
-  const size = 64;
+/** 登れる面の見た目を、物の種類（名前）に合わせて描く：麻ひも・はしご・木パレット・荷崩れ防止ネット・金網 */
+function createMeshMaterial(def: ClimbableDef): THREE.MeshStandardMaterial {
+  const kind = def.name.includes('柱') || def.name.includes('麻') ? 'rope'
+    : def.name.includes('はしご') ? 'ladder'
+      : def.name.includes('パレット') ? 'pallet'
+        : def.name.includes('ネット') ? 'net' : 'wire';
+  // 模様1枚の広さ [m]
+  const cell = { rope: 0.12, ladder: 0.3, pallet: 0.24, net: 0.12, wire: 0.05 }[kind];
+  const size = 128;
   const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    ctx.strokeStyle = '#8f99a3';
-    ctx.lineWidth = 6;
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(size, size);
-    ctx.moveTo(size, 0);
-    ctx.lineTo(0, size);
-    ctx.stroke();
+  canvas.width = canvas.height = size;
+  const x = canvas.getContext('2d')!;
+  const bar = (x0: number, y0: number, w: number, h: number, light: string, dark: string, upright: boolean): void => {
+    const g = upright ? x.createLinearGradient(x0, 0, x0 + w, 0) : x.createLinearGradient(0, y0, 0, y0 + h);
+    g.addColorStop(0, dark);
+    g.addColorStop(0.35, light);
+    g.addColorStop(1, dark);
+    x.fillStyle = g;
+    x.fillRect(x0, y0, w, h);
+  };
+  if (kind === 'rope') {
+    for (let i = 0; i < 8; i++) {
+      bar(0, i * 16, size, 16, '#cdb07c', '#6e5633', false);
+      x.strokeStyle = 'rgba(70, 50, 25, 0.5)';
+      x.lineWidth = 2;
+      for (let k = -1; k < 12; k++) { x.beginPath(); x.moveTo(k * 12, i * 16 + 15); x.lineTo(k * 12 + 11, i * 16 + 1); x.stroke(); }
+    }
+  } else if (kind === 'ladder') {
+    bar(0, 52, size, 18, '#c9a43a', '#5d4712', false);
+    bar(0, 0, 10, size, '#d1ab3d', '#5d4712', true);
+  } else if (kind === 'pallet') {
+    bar(0, 14, size, 74, '#b98f5b', '#8a6539', false);
+    x.strokeStyle = 'rgba(80, 52, 24, 0.45)';
+    for (let i = 0; i < 9; i++) { x.beginPath(); x.moveTo(0, 20 + i * 8); x.bezierCurveTo(40, 16 + i * 8, 90, 25 + i * 8, size, 20 + i * 8); x.stroke(); }
+  } else {
+    const line = (w: number, color: string): void => {
+      x.strokeStyle = color;
+      x.lineWidth = w;
+      x.beginPath();
+      x.moveTo(-8, -8); x.lineTo(size + 8, size + 8);
+      x.moveTo(size + 8, -8); x.lineTo(-8, size + 8);
+      x.stroke();
+    };
+    if (kind === 'net') { line(17, '#1f3d2a'); line(8, '#3f7a52'); } else { line(15, '#4c5358'); line(6, '#c2c9ce'); }
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  // 広い面に合わせて繰り返す（1マス 0.05m）
-  tex.repeat.set(Math.max(w, d) / 0.05, h / 0.05);
-  return new THREE.MeshLambertMaterial({ map: tex, transparent: true, alphaTest: 0.3, side: THREE.DoubleSide });
+  tex.anisotropy = 8;
+  tex.repeat.set(Math.max(1, Math.round(Math.max(def.w, def.d) / cell)), Math.max(1, Math.round(def.h / cell)));
+  const metal = kind === 'wire' || kind === 'ladder';
+  return new THREE.MeshStandardMaterial({
+    map: tex, alphaTest: 0.4, side: THREE.DoubleSide, roughness: metal ? 0.4 : 0.9, metalness: metal ? 0.6 : 0,
+  });
 }
 
 /** ツタ：葉と蔓を描いた半透明マテリアル（1枚 0.25m 四方を繰り返す） */
-function createVineMaterial(w: number, h: number): THREE.MeshLambertMaterial {
+function createVineMaterial(w: number, h: number): THREE.MeshStandardMaterial {
   const size = 128;
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -132,5 +163,5 @@ function createVineMaterial(w: number, h: number): THREE.MeshLambertMaterial {
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(w / 0.25, h / 0.25);
-  return new THREE.MeshLambertMaterial({ map: tex, transparent: true, alphaTest: 0.3, side: THREE.DoubleSide });
+  return new THREE.MeshStandardMaterial({ map: tex, alphaTest: 0.3, roughness: 0.8, side: THREE.DoubleSide });
 }
