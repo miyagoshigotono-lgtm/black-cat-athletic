@@ -55,8 +55,8 @@ export class PlayCamera {
   currentDistance = playCameraParams.distance;
   /** 選ばれている距離 [m]（つまむ・ホイールで変わる） */
   distance = playCameraParams.distance;
-  /** 横へ走ったとき、ゆっくり後ろへ回り込むか（スマホで両手が塞がるのを補う） */
-  follow = false;
+  /** 横へ走ったとき、ゆっくり後ろへ回り込む強さ 0〜1（スマホで両手が塞がるのを補う） */
+  follow = 0;
   private followWait = 0;
   /** 猫の不透明度（D 案の結果。描画側が使う） */
   catOpacity = 1;
@@ -96,7 +96,7 @@ export class PlayCamera {
 
     // --- 回り込み（自分で視点を動かしている間は手を出さない） ---
     this.followWait = look.yaw !== 0 || look.pitch !== 0 ? p.followDelay : Math.max(0, this.followWait - dt);
-    if (this.follow && this.followWait === 0) this.yaw -= input.moveX * p.followSpeed * dt;
+    if (this.followWait === 0) this.yaw -= input.moveX * this.follow * p.followSpeed * dt;
 
     // --- 注視点とカメラ方向 ---
     this.target.set(catCenter.x, catCenter.y + p.targetHeight, catCenter.z);

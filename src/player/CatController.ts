@@ -156,6 +156,7 @@ export class CatController {
     }
     const inputLen = Math.min(1, dir.length());
     if (inputLen > 1e-4) dir.normalize();
+    // 速さは入力の大きさ（スティックの倒し具合）に比例する。
     // ふだんは走り、歩くボタンを押している間だけ遅い（勢いはそのままジャンプの飛距離になる）
     const speed = input.walkHeld ? p.walkSpeed : p.runSpeed;
     const targetVx = dir.x * speed * inputLen;

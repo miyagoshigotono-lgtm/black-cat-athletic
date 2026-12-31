@@ -1,21 +1,14 @@
 import { InputState, lookParams } from './InputState';
 import type { TouchControls } from '../ui/TouchControls';
 import { buzz, settings } from '../core/settings';
+import { stickAmount } from './stick';
 
 /** スティックを受け付ける範囲（画面幅に対する割合） */
 const JOYSTICK_AREA_RATIO = 0.42;
-/** スティックの遊び（この割合より小さい傾きは0扱い） */
-const JOYSTICK_DEAD_ZONE = 0.12;
-/**
- * 歩きと走りの境目（可動半径に対する割合）。行き来でちらつかないよう幅を持たせる。
- * 速さは「歩き 1.0」「走り 3.0」の2段だけにする：間の速さがあると、跳べる距離が毎回変わってしまう。
- */
-const RUN_ABOVE = 0.72;
-const WALK_BELOW = 0.6;
 
 /**
  * スマホ用入力。
- * - 片側：触れた位置を中心にした仮想スティック。浅く倒すと歩き、深く倒すと走り
+ * - 片側：触れた位置を中心にした仮想スティック。倒した分だけ速くなる（曲線は stick.ts）
  * - 反対側：なぞると視点、2本指でつまむとカメラの距離
  * - ボタン：跳ぶ・爪。押した指をそのままずらしても視点が動く（跳びながら見回せる）
  * 複数の指を pointerId ごとに役割分担して扱う。
@@ -23,7 +16,6 @@ const WALK_BELOW = 0.6;
 export class TouchInput {
   private joyPointer: number | null = null;
   private joyOrigin = { x: 0, y: 0 };
-  private walking = true;
   /** 視点を動かしている指（2本ならつまむ操作） */
   private readonly lookPointers = new Map<number, { x: number; y: number }>();
 
@@ -67,10 +59,8 @@ export class TouchInput {
       if (this.joyPointer !== null) return;
       this.joyPointer = e.pointerId;
       this.joyOrigin = { x: e.clientX, y: e.clientY };
-      this.walking = true;
       this.ui.placeJoystick(e.clientX, e.clientY);
-      this.ui.moveKnob(0, 0, true);
-      this.setMove(0, 0);
+      this.ui.moveKnob(0, 0, this.setMove(0, 0));
     } else if (this.lookPointers.size < 2) {
       this.lookPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     }
@@ -92,8 +82,7 @@ export class TouchInput {
         this.ui.placeJoystick(this.joyOrigin.x, this.joyOrigin.y);
       }
       // 画面の上方向（dy が負）を「前」にする
-      this.setMove(dx / r, -dy / r);
-      this.ui.moveKnob(dx, dy, this.walking);
+      this.ui.moveKnob(dx, dy, this.setMove(dx / r, -dy / r));
       return;
     }
     const last = this.lookPointers.get(e.pointerId);
@@ -126,24 +115,14 @@ export class TouchInput {
     this.input.addLook(-dx * s, dy * s * (settings.invertY ? -1 : 1));
   }
 
-  /** 傾きを、向きと「歩き／走り」の2段に直して入力へ渡す */
-  private setMove(x: number, y: number): void {
-    const len = Math.hypot(x, y);
-    if (len < JOYSTICK_DEAD_ZONE) {
-      this.input.moveX = 0;
-      this.input.moveY = 0;
-      this.input.walkHeld = false;
-      this.walking = true;
-      return;
-    }
-    const walking = this.walking ? len < RUN_ABOVE : len < WALK_BELOW;
-    if (walking !== this.walking) buzz(6);
-    this.walking = walking;
-    this.input.walkHeld = walking;
-    // 遊びのすぐ外だけは、そっと動き出せるように弱める
-    const k = Math.min(1, (len - JOYSTICK_DEAD_ZONE) / 0.16) / len;
+  /** 傾きを、向きと速さ（0〜1）に直して入力へ渡す。渡した速さを返す */
+  private setMove(x: number, y: number): number {
+    const tilt = Math.hypot(x, y);
+    const amount = stickAmount(tilt);
+    const k = amount > 0 ? amount / tilt : 0;
     this.input.moveX = x * k;
     this.input.moveY = y * k;
+    return amount;
   }
 
   private bindButton(button: HTMLButtonElement, press: () => void, release: () => void): void {

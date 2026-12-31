@@ -1,6 +1,9 @@
+/** スティックの可動半径の標準 [px] */
+export const JOYSTICK_RADIUS = 58;
+
 /**
  * スマホ用の画面内操作部品（見た目だけ）。
- * - 片側：触れた所に出る仮想スティック。内側の輪までが「歩き」、外まで倒すと「走り」
+ * - 片側：触れた所に出る仮想スティック。倒すほどつまみが濃くなり、最大の速さで輪も光る
  * - 反対側：跳ぶ・爪のボタン
  * 入力の処理は TouchInput が行う。
  */
@@ -9,8 +12,8 @@ export class TouchControls {
   readonly layer: HTMLDivElement;
   readonly jumpButton: HTMLButtonElement;
   readonly clawButton: HTMLButtonElement;
-  /** スティックの可動半径 [px] */
-  readonly joystickRadius = 58;
+  /** スティックの可動半径 [px]（大きさは設定で変わる） */
+  joystickRadius = JOYSTICK_RADIUS;
 
   private readonly joyBase: HTMLDivElement;
   private readonly joyKnob: HTMLDivElement;
@@ -19,7 +22,7 @@ export class TouchControls {
     this.layer = el('div', 'touch-layer');
     this.joyBase = el('div', 'joy-base');
     this.joyKnob = el('div', 'joy-knob');
-    this.joyBase.append(el('div', 'joy-walk'), this.joyKnob);
+    this.joyBase.append(this.joyKnob);
 
     this.jumpButton = el('button', 'touch-btn touch-btn-jump');
     this.jumpButton.innerHTML = JUMP_ICON;
@@ -52,16 +55,26 @@ export class TouchControls {
     this.layer.classList.toggle('left-handed', on);
   }
 
+  /** スティックの大きさを変える（1 が標準） */
+  setJoystickSize(scale: number): void {
+    this.joystickRadius = JOYSTICK_RADIUS * scale;
+    this.joyBase.style.setProperty('--r', `${this.joystickRadius}px`);
+  }
+
   /** スティックを画面座標 (x, y) に表示する（指が大きく動いたら土台ごと付いていく） */
   placeJoystick(x: number, y: number): void {
     this.joyBase.style.display = 'block';
     this.joyBase.style.transform = `translate(${x}px, ${y}px)`;
   }
 
-  /** つまみを中心からのずれ (dx, dy)[px] に動かす */
-  moveKnob(dx: number, dy: number, walking: boolean): void {
+  /**
+   * つまみを中心からのずれ (dx, dy)[px] に動かす。
+   * @param amount 速さ（0〜1）
+   */
+  moveKnob(dx: number, dy: number, amount: number): void {
     this.joyKnob.style.transform = `translate(${dx}px, ${dy}px)`;
-    this.joyBase.classList.toggle('walking', walking);
+    this.joyKnob.style.opacity = String(0.5 + 0.5 * amount);
+    this.joyBase.classList.toggle('full', amount >= 1);
   }
 
   hideJoystick(): void {

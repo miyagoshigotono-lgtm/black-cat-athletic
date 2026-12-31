@@ -77,7 +77,7 @@ export class InteractionSystem {
     if (input.consumeClaw() && !this.cat.isResting) this.claw();
 
     // 前へ進もうとして登れる面に当たっていれば、爪なしで登り始める
-    if (this.cat.canAutoClimb && Math.hypot(input.moveX, input.moveY) > 0.3) this.tryTouch();
+    if (this.cat.canAutoClimb && Math.hypot(input.moveX, input.moveY) > 0.15) this.tryTouch();
 
     for (const item of this.items) item.fixedUpdate?.(dt, this.cat);
   }

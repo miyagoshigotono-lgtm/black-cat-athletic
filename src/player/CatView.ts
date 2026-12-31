@@ -306,7 +306,7 @@ export class CatView {
 
     // --- 効き具合 ---
     const moving = speed > 0.05;
-    this.walkBlend += ((grounded && moving ? Math.min(1, speed / 0.5) : 0) - this.walkBlend) * ease(12);
+    this.walkBlend += ((grounded && moving ? Math.min(1, speed / 0.25) : 0) - this.walkBlend) * ease(12);
     this.runBlend += (smooth(1.3, 2.5, speed) - this.runBlend) * ease(9);
     this.airBlend += ((grounded ? 0 : 1) - this.airBlend) * ease(grounded ? 20 : 13);
     this.restBlend += ((this.resting ? 1 : 0) - this.restBlend) * ease(3.2);

@@ -8,18 +8,23 @@ export interface Settings {
   haptics: boolean;
   /** 左きき用に、スティックとボタンを入れ替える */
   leftHanded: boolean;
+  /** スティックの大きさの倍率（スマホ） */
+  stickSize: number;
   /** 視点の上下を逆にする */
   invertY: boolean;
 }
 
 const KEY = 'kuroneko.settings';
-const DEFAULTS: Settings = { lookSpeed: 1, follow: true, haptics: true, leftHanded: false, invertY: false };
+/** スティックの大きさの範囲 */
+export const STICK_SIZE = { min: 0.7, max: 1.6, step: 0.05 } as const;
+const DEFAULTS: Settings = { lookSpeed: 1, stickSize: 1, follow: true, haptics: true, leftHanded: false, invertY: false };
 
 function load(): Settings {
   try {
     const v = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Settings>;
     const s = { ...DEFAULTS };
     if (typeof v.lookSpeed === 'number' && v.lookSpeed >= 0.4 && v.lookSpeed <= 2) s.lookSpeed = v.lookSpeed;
+    if (typeof v.stickSize === 'number' && v.stickSize >= STICK_SIZE.min && v.stickSize <= STICK_SIZE.max) s.stickSize = v.stickSize;
     for (const k of ['follow', 'haptics', 'leftHanded', 'invertY'] as const) if (typeof v[k] === 'boolean') s[k] = v[k];
     return s;
   } catch {

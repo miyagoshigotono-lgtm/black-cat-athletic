@@ -1,6 +1,7 @@
 import { CHAPTERS } from '../story/story';
 import { hasMemory } from '../core/progress';
-import { changeSetting, settings } from '../core/settings';
+import { changeSetting, settings, STICK_SIZE } from '../core/settings';
+import { JOYSTICK_RADIUS } from './TouchControls';
 import { loadQuality, QUALITY_LABELS, saveQuality, type QualityLevel } from '../render/quality';
 
 /** 画面に重ねて開く紙（設定・思い出帖・遊び方）。外側か「とじる」で閉じる */
@@ -60,6 +61,52 @@ function choice<T extends string>(label: string, options: ReadonlyArray<readonly
   return row;
 }
 
+/** スティックの大きさ。つまみを動かしている間、実物大の見本を画面に出す */
+function stickSizeRow(): HTMLElement {
+  const row = document.createElement('label');
+  row.className = 'setting-row';
+  const name = document.createElement('div');
+  name.className = 'setting-name';
+  name.textContent = 'スティックの大きさ';
+  const note = document.createElement('small');
+  note.textContent = '小さいほど、少しの動きで走る（スマホ）';
+  name.appendChild(note);
+
+  const slider = document.createElement('div');
+  slider.className = 'slider';
+  const range = document.createElement('input');
+  range.type = 'range';
+  range.min = String(STICK_SIZE.min);
+  range.max = String(STICK_SIZE.max);
+  range.step = String(STICK_SIZE.step);
+  range.value = String(settings.stickSize);
+  const value = document.createElement('output');
+  slider.append(range, value);
+
+  const sample = document.createElement('div');
+  sample.className = 'joy-base joy-sample';
+  const knob = document.createElement('div');
+  knob.className = 'joy-knob';
+  sample.appendChild(knob);
+
+  const show = (): void => {
+    value.textContent = `${Math.round(settings.stickSize * 100)}%`;
+    sample.style.setProperty('--r', `${JOYSTICK_RADIUS * settings.stickSize}px`);
+  };
+  show();
+  let timer = 0;
+  range.addEventListener('input', () => {
+    changeSetting('stickSize', Number(range.value));
+    show();
+    sample.classList.toggle('right', settings.leftHanded);
+    sample.classList.add('visible');
+    clearTimeout(timer);
+    timer = window.setTimeout(() => sample.classList.remove('visible'), 1200);
+  });
+  row.append(name, slider, sample);
+  return row;
+}
+
 const ON_OFF = [['on', 'あり'], ['off', 'なし']] as const;
 const onOff = (v: boolean): 'on' | 'off' => (v ? 'on' : 'off');
 
@@ -76,6 +123,7 @@ export function settingsBody(inGame: boolean): HTMLElement {
     choice('視点の速さ', speeds, near[0], (v) => changeSetting('lookSpeed', Number(v))),
     choice('カメラの回り込み', ON_OFF, onOff(settings.follow), (v) => changeSetting('follow', v === 'on'), '横へ走ると、後ろへゆっくり付いてくる（スマホ）'),
     choice('視点の上下', [['off', 'そのまま'], ['on', '逆にする']] as const, onOff(settings.invertY), (v) => changeSetting('invertY', v === 'on')),
+    stickSizeRow(),
     choice('ボタンの位置', [['off', '右'], ['on', '左']] as const, onOff(settings.leftHanded), (v) => changeSetting('leftHanded', v === 'on')),
     choice('振動', ON_OFF, onOff(settings.haptics), (v) => changeSetting('haptics', v === 'on'), '対応している端末だけ'),
     choice<QualityLevel>('画質', (['low', 'mid', 'high'] as const).map((l) => [l, QUALITY_LABELS[l]] as const), loadQuality(), saveQuality,
@@ -110,7 +158,7 @@ export function helpBody(touch: boolean): HTMLElement {
   el.className = 'help-list';
   const rows = touch
     ? [
-      ['動く', '左がわに触れて、倒す。浅く倒すと歩き、深く倒すと走り'],
+      ['動く', '左がわに触れて、倒す。少しならそろそろ歩き、大きく倒すほど速く走る'],
       ['見まわす', '右がわをなぞる。2本の指でつまむと、近づく・離れる'],
       ['跳ぶ・爪', '右下のボタン。押したままなぞっても見まわせる'],
     ]

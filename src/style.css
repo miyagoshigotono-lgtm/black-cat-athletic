@@ -206,10 +206,12 @@ a:focus-visible {
 
 .joy-base {
   position: absolute;
-  left: -58px;
-  top: -58px;
-  width: 116px;
-  height: 116px;
+  /* 可動半径。大きさの設定に合わせて TouchControls が変える */
+  --r: 58px;
+  left: calc(-1 * var(--r));
+  top: calc(-1 * var(--r));
+  width: calc(2 * var(--r));
+  height: calc(2 * var(--r));
   box-sizing: border-box;
   border-radius: 50%;
   border: 1.5px solid rgba(241, 232, 214, 0.5);
@@ -217,27 +219,35 @@ a:focus-visible {
   pointer-events: none;
 }
 
-/* 内側の輪までが歩き */
-.joy-walk {
-  position: absolute;
-  inset: 21px;
-  border-radius: 50%;
-  border: 1px dashed rgba(241, 232, 214, 0.42);
-}
-
 .joy-knob {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 50px;
-  height: 50px;
-  margin: -25px;
+  width: calc(0.86 * var(--r));
+  height: calc(0.86 * var(--r));
+  margin: calc(-0.43 * var(--r));
   border-radius: 50%;
   background: rgba(241, 232, 214, 0.72);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
 }
 
-.joy-base.walking .joy-knob { background: rgba(241, 232, 214, 0.42); }
+/* 最大の速さ */
+.joy-base.full { border-color: rgba(241, 232, 214, 0.95); }
+
+/* 設定で大きさを変えている間の、実物大の見本 */
+.joy-sample {
+  position: fixed;
+  left: calc(var(--left) + 24px);
+  top: auto;
+  bottom: calc(var(--bottom) + 24px);
+  z-index: 1;
+  background: rgba(18, 22, 28, 0.72);
+  opacity: 0;
+  transition: opacity 0.25s;
+}
+
+.joy-sample.right { left: auto; right: calc(var(--right) + 24px); }
+.joy-sample.visible { opacity: 1; }
 
 /* ボタンは親指の弧に沿って置き、画面を大きく隠さない */
 .touch-btn {
@@ -421,6 +431,9 @@ a:focus-visible {
   overscroll-behavior: contain;
 }
 
+/* スクロールバーに右端の部品が隠れないように空ける */
+.setting-list { padding-right: 12px; }
+
 .setting-row {
   display: flex;
   align-items: center;
@@ -437,6 +450,10 @@ a:focus-visible {
 .segmented button { min-width: 60px; min-height: 40px; padding: 0 12px; font-size: 13px; background: none; border: none; }
 .segmented button + button { border-left: 1px solid rgba(38, 33, 29, 0.2); }
 .segmented button[aria-pressed='true'] { color: var(--paper); background: var(--ink); }
+
+.slider { display: flex; align-items: center; flex: none; gap: 12px; }
+.slider input { width: min(220px, 34vw); height: 40px; margin: 0; accent-color: var(--ink); touch-action: none; }
+.slider output { min-width: 3.2em; font-size: 13px; text-align: right; }
 
 .memory-list h3 { margin: 14px 0 4px; font: 14px var(--mincho); letter-spacing: 0.1em; color: var(--ai); }
 .memory-list p { margin: 0; padding: 7px 0; font: 15px/1.7 var(--mincho); border-bottom: 1px solid rgba(38, 33, 29, 0.12); }

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { Physics } from './Physics';
+import { catParams } from '../player/CatParams';
 import { CatController } from '../player/CatController';
 import { CatView } from '../player/CatView';
 import { PlayCamera } from '../camera/PlayCamera';
@@ -258,8 +259,11 @@ export class Game {
     const input = intro ? this.idleInput : this.input;
     if (intro) this.updateIntroText();
     if (this.endingLine >= 0) this.updateEnding(dt);
-    // 横へ走っている間だけ回り込む。歩き（枝や梁の上）・空中・登りでは、進む向きを変えない
-    this.rig.play.follow = settings.follow && this.touchControls.visible && this.cat.supported && !this.cat.isClimbing && !input.walkHeld;
+    // 横へ走っている間だけ回り込む。歩き（枝や梁の上）・空中・登りでは、進む向きを変えない。
+    // 速さはなめらかに変わるので、回り込みも歩きの速さを超えた所から少しずつ効かせる
+    const pace = Math.hypot(input.moveX, input.moveY) * (input.walkHeld ? catParams.walkSpeed : catParams.runSpeed);
+    this.rig.play.follow = settings.follow && this.touchControls.visible && this.cat.supported && !this.cat.isClimbing
+      ? THREE.MathUtils.smoothstep(pace, 1.2, 2.4) : 0;
 
     // --- 物理（固定刻み） ---
     this.accumulator += dt;
@@ -418,6 +422,7 @@ export class Game {
   /** 遊んでいる途中で変えた設定を反映する */
   private applySettings(): void {
     this.touchControls.setLeftHanded(settings.leftHanded);
+    this.touchControls.setJoystickSize(settings.stickSize);
     document.body.classList.toggle('left-handed', settings.leftHanded);
   }
 
